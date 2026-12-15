@@ -24,6 +24,9 @@ protocol AssistantSecretStoring {
 
 @Observable
 final class AssistantSettingsStore {
+    // Keep teardown independent of the main-actor back-deployment thunk.
+    nonisolated deinit {}
+
     static let providerModeKey = "AnyTravelAssistantProviderModeV1"
     static let customBaseURLKey = "AnyTravelAssistantCustomBaseURLV1"
     static let customModelKey = "AnyTravelAssistantCustomModelV1"
@@ -38,6 +41,7 @@ final class AssistantSettingsStore {
         didSet { defaults.set(customModel, forKey: Self.customModelKey) }
     }
     private(set) var hasCustomAPIKey: Bool
+    private let defaultServiceURL: String
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let secretStore: any AssistantSecretStoring
@@ -46,8 +50,10 @@ final class AssistantSettingsStore {
     init(
         defaults: UserDefaults = .standard,
         secretStore: any AssistantSecretStoring = KeychainAssistantSecretStore(),
+        defaultServiceURL: String = EmbeddedServiceConfiguration.serviceURL,
         managedAPIKey: @escaping () -> String = { EmbeddedServiceConfiguration.zaiAPIKey }
     ) {
+        self.defaultServiceURL = defaultServiceURL
         self.defaults = defaults
         self.secretStore = secretStore
         self.managedAPIKey = managedAPIKey
@@ -74,7 +80,7 @@ final class AssistantSettingsStore {
     func managedServiceURLText() -> String {
         let override = (defaults.string(forKey: PricingBackendClient.serviceURLDefaultsKey) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return override.isEmpty ? EmbeddedServiceConfiguration.serviceURL : override
+        return override.isEmpty ? defaultServiceURL : override
     }
 
     func customAPIKey() throws -> String? {

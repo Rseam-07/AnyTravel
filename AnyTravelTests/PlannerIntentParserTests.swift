@@ -4,6 +4,40 @@ import XCTest
 final class PlannerIntentParserTests: XCTestCase {
     private let parser = PlannerIntentParser()
 
+    func testHotelLimitAndOrdinalAreNotTheTripBudgetOrDuration() {
+        let intent = parser.parse("第2天住酒店，每晚不超过500元")
+        XCTAssertNil(intent.dayCount)
+        XCTAssertEqual(parser.parse("玩4天，第 2 天住酒店").dayCount, 4)
+        XCTAssertNil(parser.parse("第 2 天住酒店").dayCount)
+        XCTAssertNil(parser.parse("不想去故宫").destination)
+        XCTAssertNil(parser.parse("去掉拙政园").destination)
+        XCTAssertNil(intent.budgetPerPerson)
+        XCTAssertEqual(parser.parse("人均3000元，酒店每晚不超过500元").budgetPerPerson, 3000)
+        XCTAssertFalse(parser.parse("把第2天的故宫挪到第3天上午").isRecognized)
+        XCTAssertFalse(parser.parse("把第2天的北海公园换成寒山寺").isRecognized)
+    }
+
+    func testParsesAfternoonClockAndPlaceReplacement() {
+        XCTAssertEqual(
+            parser.dayMove("把第二天的颐和园挪到第三天下午，酒店每晚最多500元"),
+            .init(from: 1, to: 2, name: "颐和园", slot: .afternoon, protectedName: nil, nightlyCap: 500)
+        )
+        XCTAssertEqual(
+            parser.dayMove("把第一天的留园调到第一天下午2点半"),
+            .init(from: 0, to: 0, name: "留园", slot: .clock(14 * 60 + 30), protectedName: nil, nightlyCap: nil)
+        )
+        XCTAssertEqual(
+            parser.dayMove("把第二天的虎丘改到第三天10:15"),
+            .init(from: 1, to: 2, name: "虎丘", slot: .clock(10 * 60 + 15), protectedName: nil, nightlyCap: nil)
+        )
+        XCTAssertNil(parser.dayMove("把第一天的留园挪到第一天"))
+        XCTAssertEqual(
+            parser.placeReplacement("把第二天的虎丘换成寒山寺，故宫时间不动"),
+            .init(dayIndex: 1, oldName: "虎丘", newName: "寒山寺", protectedName: "故宫", nightlyCap: nil)
+        )
+        XCTAssertNil(parser.placeReplacement("把行程改成4天"))
+    }
+
     func testParsesPaceAndRemovesAnInterest() {
         let intent = parser.parse("不要博物馆，轻松一点")
 

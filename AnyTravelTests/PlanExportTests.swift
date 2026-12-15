@@ -4,6 +4,28 @@ import XCTest
 
 final class PlanExportTests: XCTestCase {
     @MainActor
+    func testWorkbookExportsBeforeDatesAreKnownAndCanBeReplaced() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service = PlanExportService(exportRoot: directory)
+        let payload = makePayload(includeDates: false)
+        let urls = try await service.export(.workbook, payload: payload)
+        let file = try XCTUnwrap(urls.first)
+        XCTAssertEqual(file.pathExtension, "xlsx")
+        let next = try await service.export(.workbook, payload: payload)
+        XCTAssertEqual(next, urls)
+        let data = try Data(contentsOf: file)
+        XCTAssertEqual(data.prefix(4), Data([80, 75, 3, 4]))
+        for name in ["xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/sharedStrings.xml"] {
+            XCTAssertNotNil(data.range(of: Data(name.utf8)))
+        }
+        let attachment = XCTAttachment(contentsOfFile: file)
+        attachment.name = "AnyTravel-苏州示例.xlsx"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
     func testCreatesReadableMultipagePDFAndImportableCalendar() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

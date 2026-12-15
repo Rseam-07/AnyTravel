@@ -61,7 +61,13 @@ final class LivePricingSmokeTests: XCTestCase {
             accommodation: nil
         )
         let flights = result.value.filter { $0.mode == .flight && $0.journeyDirection == .outbound }
-        XCTAssertGreaterThan(flights.count, 0)
-        XCTAssertTrue(flights.contains { $0.quotes.contains { $0.kind == .live && $0.amountCNY != nil } })
+        let issues = result.issues.map { issue in
+            let reason = (issue.detail ?? "").components(separatedBy: "：").prefix(2).joined(separator: "：")
+            return "\(issue.provider) \(issue.status) \(reason)"
+        }
+        XCTAssertTrue(
+            flights.contains { $0.quotes.contains { $0.kind == .live && $0.amountCNY != nil } },
+            "宁波至天津未返回带价格的去程航班。\(issues.joined(separator: "，"))"
+        )
     }
 }

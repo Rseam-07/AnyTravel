@@ -3,6 +3,105 @@ import XCTest
 
 @MainActor
 final class TravelAssistantClientTests: XCTestCase {
+    func testCompanionCannotTurnADayIndexAndRoomCapIntoDurationAndBudget() async throws {
+        AssistantURLProtocol.requestHandler = { request in
+            let body = Data(#"{"reply":"已筛选酒店","actions":[{"type":"set_day_count","value":"2"},{"type":"set_budget","value":"1000"},{"type":"set_accommodation_max_price","value":"500"}]}"#.utf8)
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
+        }
+        let context = try makeContext(mode: .managed)
+        let response = try await context.client.interpret(
+            input: "第2天住酒店，每晚不超过500元", context: travelContext, settings: context.settings
+        )
+        XCTAssertEqual(response.actions, [.init(type: .setAccommodationMaxPrice, value: "500")])
+    }
+
+    func testReplyIsDiscardedWhenUserEditsWhileWaiting() async throws {
+        AssistantURLProtocol.requestHandler = Self.delayedRoomCapReply
+        let (model, days) = try makePlannerModel()
+        let removed = days[0].stops[1]
+
+        model.adjustmentText = "酒店每晚不超过500元"
+        let request = Task { await model.applyAdjustment() }
+        try await waitUntilResponding(model)
+        XCTAssertTrue(model.removePlace(removed, from: 0, refreshRoute: false))
+        await request.value
+
+        XCTAssertNil(model.accommodationMaxNightlyPrice)
+        XCTAssertEqual(model.itineraryDays[0].stops.map(\.id), [days[0].stops[0].id])
+        XCTAssertEqual(model.adjustmentText, "酒店每晚不超过500元")
+        XCTAssertNil(model.assistantReply)
+        XCTAssertTrue(model.noticeMessage?.contains("没有套用") == true)
+        XCTAssertFalse(model.isAssistantResponding)
+    }
+
+    func testReplyAppliesWhenPlanIsUnchangedWhileWaiting() async throws {
+        AssistantURLProtocol.requestHandler = Self.delayedRoomCapReply
+        let (model, days) = try makePlannerModel()
+
+        model.adjustmentText = "酒店每晚不超过500元"
+        await model.applyAdjustment()
+
+        XCTAssertEqual(model.accommodationMaxNightlyPrice, 500)
+        XCTAssertEqual(model.itineraryDays.map { $0.stops.map(\.id) }, days.map { $0.stops.map(\.id) })
+        XCTAssertEqual(model.adjustmentText, "")
+        XCTAssertEqual(model.assistantReply, "已筛选酒店")
+    }
+
+    func testTextTypedWhileWaitingIsNotClearedByTheReply() async throws {
+        AssistantURLProtocol.requestHandler = Self.delayedRoomCapReply
+        let (model, _) = try makePlannerModel()
+
+        model.adjustmentText = "酒店每晚不超过500元"
+        let request = Task { await model.applyAdjustment() }
+        try await waitUntilResponding(model)
+        model.adjustmentText = "再轻松一点"
+        await request.value
+
+        XCTAssertEqual(model.accommodationMaxNightlyPrice, 500)
+        XCTAssertEqual(model.adjustmentText, "再轻松一点")
+    }
+
+    private nonisolated static func delayedRoomCapReply(
+        _ request: URLRequest
+    ) throws -> (HTTPURLResponse, Data) {
+        Thread.sleep(forTimeInterval: 0.4)
+        let body = Data(#"{"reply":"已筛选酒店","actions":[{"type":"set_accommodation_max_price","value":"500"}]}"#.utf8)
+        return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
+    }
+
+    private func waitUntilResponding(_ model: PlannerViewModel) async throws {
+        for _ in 0..<100 where !model.isAssistantResponding {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(model.isAssistantResponding)
+    }
+
+    private func makePlannerModel() throws -> (PlannerViewModel, [ItineraryDay]) {
+        let context = try makeContext(mode: .managed)
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AnyTravel-AssistantStaleReply-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: fileURL) }
+        let model = PlannerViewModel(
+            assistantClient: context.client,
+            assistantSettings: context.settings,
+            preferencesStore: PlannerPreferencesStore(defaults: context.defaults),
+            tripStore: TripStore(fileURL: fileURL)
+        )
+        XCTAssertTrue(context.settings.isConfigured)
+        func stop(_ name: String, _ latitude: Double) -> TravelPlace {
+            TravelPlace(name: name, address: "苏州市姑苏区",
+                        coordinate: Coordinate(latitude: latitude, longitude: 120.625), interest: .gardens)
+        }
+        let days = [
+            ItineraryDay(index: 0, stops: [stop("拙政园", 31.32), stop("苏州博物馆", 31.323)]),
+            ItineraryDay(index: 1, stops: [stop("留园", 31.317)])
+        ]
+        model.phase = .ready
+        model.draft.destination = "苏州"
+        model.itineraryDays = days
+        return (model, days)
+    }
+
     override func tearDown() {
         AssistantURLProtocol.requestHandler = nil
         super.tearDown()
@@ -44,6 +143,7 @@ final class TravelAssistantClientTests: XCTestCase {
         let settings = AssistantSettingsStore(
             defaults: defaults,
             secretStore: MemoryAssistantSecretStore(),
+            defaultServiceURL: "",
             managedAPIKey: { "embedded-secret" }
         )
         let configuration = URLSessionConfiguration.ephemeral

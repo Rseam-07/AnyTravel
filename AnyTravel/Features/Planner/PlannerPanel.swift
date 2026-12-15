@@ -470,7 +470,7 @@ struct PlannerPanel: View {
                     )
                     Picker("步行与无障碍偏好", selection: Binding(
                         get: { model.draft.logistics.mobilityNeed ?? .none },
-                        set: model.setMobilityNeed
+                        set: { model.setMobilityNeed($0) }
                     )) {
                         ForEach(MobilityNeed.allCases) { need in
                             Text(need.title).tag(need)
@@ -502,7 +502,7 @@ struct PlannerPanel: View {
                         }
                         DatePicker(
                             "出发",
-                            selection: Binding(get: { startDate }, set: model.updateStartDate),
+                            selection: Binding(get: { startDate }, set: { model.updateStartDate($0) }),
                             in: Calendar.current.startOfDay(for: .now)...,
                             displayedComponents: .date
                         )
@@ -532,7 +532,7 @@ struct PlannerPanel: View {
                         }
                         DatePicker(
                             "返程",
-                            selection: Binding(get: { endDate }, set: model.updateEndDate),
+                            selection: Binding(get: { endDate }, set: { model.updateEndDate($0) }),
                             in: (Calendar.current.date(byAdding: .day, value: 1, to: startDate) ?? startDate)...(Calendar.current.date(byAdding: .day, value: 6, to: startDate) ?? endDate),
                             displayedComponents: .date
                         )
@@ -696,6 +696,11 @@ struct PlannerPanel: View {
                         model.exportCurrentPlan(.pdf)
                     } label: {
                         Label("分享完整 PDF", systemImage: "doc.richtext")
+                    }
+                    Button {
+                        model.exportCurrentPlan(.workbook)
+                    } label: {
+                        Label("导出 Excel 行程和预算表", systemImage: "tablecells")
                     }
                     Button {
                         model.exportCurrentPlan(.calendar)

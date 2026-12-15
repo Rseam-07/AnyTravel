@@ -3,6 +3,10 @@ import Observation
 
 @Observable
 final class TripStore {
+    // This store owns no executor-bound resources. Avoid the isolated deinit
+    // back-deployment thunk used by Swift 6.2 on older deployment targets.
+    nonisolated deinit {}
+
     private(set) var trips: [SavedTrip] = []
     private(set) var lastErrorMessage: String?
 

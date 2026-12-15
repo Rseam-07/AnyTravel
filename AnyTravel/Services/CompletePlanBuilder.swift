@@ -347,7 +347,7 @@ struct ExpensePlanner {
         if unknownCount == 0 {
             detail = "\(quoted.count)处采用渠道当前展示价 · 日期、票种与优惠仍需复核"
             amount = quotedTotal
-            source = quoted.allSatisfy { $0.kind == .live } ? .live : .estimate
+            source = quoted.allSatisfy { $0.kind == .live } ? .live : .reference
         } else {
             detail = "\(quoted.count)处采用当前展示价，另\(unknownCount)处按预算预留"
             amount = quotedTotal + max(envelope - quotedTotal, 0)
@@ -372,6 +372,11 @@ struct ExpensePlanner {
 
 struct ScheduleBuilder {
     private let policy = TourismPlanningPolicy()
+
+    func fixedTimeRangeText(for place: TravelPlace, startMinute: Int, pace: TripPace) -> String {
+        let endMinute = startMinute + policy.visitMinutes(for: place, pace: pace)
+        return rangeText(from: startMinute, to: endMinute)
+    }
 
     func build(
         for day: ItineraryDay,
@@ -510,6 +515,8 @@ struct ScheduleBuilder {
                 " · \($0.provider.title)\($0.priceText)（\($0.kind.title)）"
             } ?? ""
             let openingNote: String
+            let isClosed: Bool
+            if case .normallyClosed = openingState { isClosed = true } else { isClosed = false }
             if case let .normallyClosed(note) = openingState {
                 openingNote = " · \(note)"
             } else if let openingWindow {
@@ -534,7 +541,10 @@ struct ScheduleBuilder {
                     timeText: rangeText(from: start, to: currentMinute),
                     title: stop.name,
                     detail: "\(stop.interest.visitIntroduction) · 预计停留\(policy.durationText(visitMinutes))\(mealNote)\(openingNote)\(ticketNote)\(lockNote)",
-                    placeID: stop.id
+                    placeID: stop.id,
+                    visitStartMinute: start,
+                    hasTimeConflict: isClosed || openingWindow.map { currentMinute > $0.endMinute } == true
+                        || lockedRange.map { start != $0.start } == true
                 )
             )
         }
@@ -558,7 +568,8 @@ struct ScheduleBuilder {
                     detail: isConflicted
                         ? "当前游览预计到\(policy.clock(currentMinute))；\(constraints.endNote ?? "需为接驳和提前进站留出时间")"
                         : (constraints.endNote ?? "已为接驳和提前进站留出时间"),
-                    placeID: nil
+                    placeID: nil,
+                    hasTimeConflict: isConflicted
                 )
             )
         }

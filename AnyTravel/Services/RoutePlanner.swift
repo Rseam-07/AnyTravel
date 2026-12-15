@@ -233,7 +233,45 @@ struct RoutePlanner {
             ordered.append(next)
             cursor = next.coordinate
         }
-        return ordered
+        return refineOrder(ordered, on: date)
+    }
+
+    /// Swift adaptation of AaronShawn/trip-optimizer, scripts/trip_opt.py
+    /// (_two_opt, 53f8152112). See trip-optimizer-LICENSE.txt in the app bundle.
+    /// Keep the original first stop. Never reorder across a meal, night activity
+    /// or a known opening restriction. Only used for automatically generated days.
+    func refineOrder(_ stops: [TravelPlace], on date: Date?) -> [TravelPlace] {
+        guard (3...20).contains(stops.count) else { return stops }
+        let movable = stops.map {
+            $0.interest != .food && $0.interest != .night
+                && policy.openingState(for: $0, on: date) == .unknown
+        }
+        let matrix = stops.map { source in
+            stops.map { distance(from: source.coordinate, to: $0.coordinate) }
+        }
+        var best = Array(stops.indices)
+        func length(_ route: [Int]) -> Double {
+            zip(route, route.dropFirst()).reduce(0.0) { $0 + matrix[$1.0][$1.1] }
+        }
+        var cost = length(best)
+        for _ in 0..<stops.count {
+            var improved = false
+            for i in 1..<(best.count - 1) where movable[i] {
+                for j in (i + 1)..<best.count {
+                    guard movable[j] else { break }
+                    var candidate = best
+                    candidate[i...j].reverse()
+                    let nextCost = length(candidate)
+                    if nextCost + 1 < cost {
+                        best = candidate
+                        cost = nextCost
+                        improved = true
+                    }
+                }
+            }
+            if !improved { break }
+        }
+        return best.map { stops[$0] }
     }
 
     private func removeNearest(

@@ -17,8 +17,14 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+packages:
+  libxlsxwriter:
+    url: https://github.com/jmcnamara/libxlsxwriter.git
+    exactVersion: 1.2.5
 targets:
   AnyTravel:
+    dependencies:
+      - package: libxlsxwriter
     type: application
     platform: iOS
     configFiles:

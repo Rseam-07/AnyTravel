@@ -3,6 +3,65 @@ import XCTest
 
 final class ItineraryEditingTests: XCTestCase {
     @MainActor
+    func testRouteRevealIsBoundedAndRespectsReducedMotion() {
+        XCTAssertEqual(PlannerViewModel.routeRevealSteps(legCount: 0, reduceMotion: false), [])
+        XCTAssertEqual(PlannerViewModel.routeRevealSteps(legCount: 3, reduceMotion: false), [1, 2, 3])
+        XCTAssertEqual(PlannerViewModel.routeRevealSteps(legCount: 12, reduceMotion: true), [12])
+        for count in 1...25 {
+            let steps = PlannerViewModel.routeRevealSteps(legCount: count, reduceMotion: false)
+            XCTAssertLessThanOrEqual(steps.count, 6)
+            XCTAssertEqual(steps, Set(steps).sorted())
+            XCTAssertEqual(steps.last, count)
+        }
+    }
+
+    @MainActor
+    func testRemovalProtectsAmbiguousLockedAndLastStops() async throws {
+        let model = try makeModel()
+        model.phase = .ready
+        model.draft.destination = "北京"
+        let palace = place("故宫博物院", latitude: 39.91)
+        let park = place("北海公园", latitude: 39.92)
+        let days = [
+            ItineraryDay(index: 0, stops: [palace, park]),
+            ItineraryDay(index: 1, stops: [place("故宫博物院", latitude: 39.91)]),
+            ItineraryDay(index: 2, stops: [place("天坛", latitude: 39.87)])
+        ]
+        model.itineraryDays = days
+        model.toggleVisitLock(park, in: 0)
+        for request in ["不想去故宫", "去掉故宫博物院", "删除北海公园", "不要去天坛"] {
+            model.adjustmentText = request
+            await model.applyAdjustment()
+            XCTAssertEqual(model.draft.destination, "北京")
+            XCTAssertEqual(model.itineraryDays, days)
+            XCTAssertFalse(model.canUndoReconfiguration)
+        }
+        model.toggleVisitLock(park, in: 0)
+        model.adjustmentText = "不想去北海公园"
+        await model.applyAdjustment()
+        XCTAssertEqual(model.itineraryDays[0].stops, [palace])
+        model.undoReconfiguration()
+        XCTAssertEqual(model.itineraryDays, days)
+    }
+
+    @MainActor
+    func testChangingVisitDateInvalidatesAdmissionEvenBeforeAnotherResponse() throws {
+        let model = try makeModel()
+        model.phase = .ready
+        model.setDatesEnabled(true)
+        var stop = place("故宫博物院", latitude: 39.91)
+        stop.ticketQuote = ProviderQuote(provider: .attractionOfficial, amountCNY: 60,
+                                         unit: .perPerson, kind: .indicative, note: "原参观日")
+        model.itineraryDays = [ItineraryDay(index: 0, stops: [stop])]
+        let previous = model.draft
+        model.adjustStartDate(by: 1)
+        model.applyConditionChanges(from: previous)
+        XCTAssertNil(model.currentStops.first?.ticketQuote)
+        model.undoReconfiguration()
+        XCTAssertEqual(model.currentStops.first?.ticketQuote?.amountCNY, 60)
+    }
+
+    @MainActor
     func testCanAddReorderAndRemoveStopsWithoutRegeneratingThePlan() throws {
         let model = try makeModel()
         let first = place("拙政园", latitude: 31.3265)
@@ -157,6 +216,104 @@ final class ItineraryEditingTests: XCTestCase {
         model.orientMapNorth()
         XCTAssertEqual(model.mapActionFeedbackTrigger, initialTrigger + 3)
         XCTAssertEqual(model.noticeMessage, "地图已回到北向。")
+    }
+
+    @MainActor
+    func testDayMoveIsOneUndoableEditAndDoesNotChangeTripLengthOrBudget() async throws {
+        let model = try makeModel()
+        model.phase = .ready
+        model.draft.dayCount = 3
+        model.draft.budgetPerPerson = 3000
+        let palace = place("故宫博物院", latitude: 31.30)
+        let garden = place("颐和园", latitude: 31.31)
+        let days = [
+            ItineraryDay(index: 0, stops: [palace]),
+            ItineraryDay(index: 1, stops: [garden, place("北海公园", latitude: 31.32)]),
+            ItineraryDay(index: 2, stops: [place("天坛", latitude: 31.33)])
+        ]
+        model.itineraryDays = days
+        model.toggleVisitLock(palace, in: 0)
+        let locks = model.planLocks
+        let before = model.accommodationMaxNightlyPrice
+        model.adjustmentText = "把第二天下午的颐和园挪到第三天上午，故宫时间不动，酒店每晚不超过500元。"
+        await model.applyAdjustment()
+        XCTAssertEqual(model.itineraryDays[2].stops.first?.id, garden.id)
+        XCTAssertEqual(model.itineraryDays[1].stops.count, 1)
+        XCTAssertEqual(model.planLocks, locks)
+        XCTAssertEqual(model.draft.dayCount, 3)
+        XCTAssertEqual(model.draft.budgetPerPerson, 3000)
+        XCTAssertEqual(model.accommodationMaxNightlyPrice, 500)
+        XCTAssertTrue(model.canUndoReconfiguration)
+        model.undoReconfiguration()
+        XCTAssertEqual(model.itineraryDays, days)
+        XCTAssertEqual(model.accommodationMaxNightlyPrice, before)
+
+        for text in ["把第二天的颐和园挪到第三天上午，天坛时间不动，酒店每晚最多500元",
+                     "把第二天的颐和园挪到第三天上午，顺便延长两天"] {
+            model.adjustmentText = text
+            await model.applyAdjustment()
+            XCTAssertEqual(model.itineraryDays, days)
+            XCTAssertEqual(model.accommodationMaxNightlyPrice, before)
+            XCTAssertFalse(model.canUndoReconfiguration)
+        }
+    }
+
+    @MainActor
+    func testAfternoonClockPinAndPlaceReplacementWithClarification() async throws {
+        let model = try makeModel()
+        model.phase = .ready
+        model.draft.destination = "苏州"
+        model.draft.dayCount = 3
+        let zhuozheng = place("拙政园", latitude: 31.3265)
+        let museum = place("苏州博物馆", latitude: 31.3247)
+        let huqiu = place("虎丘", latitude: 31.3378)
+        let liuyuan = place("留园", latitude: 31.3170)
+        let days = [
+            ItineraryDay(index: 0, stops: [zhuozheng]),
+            ItineraryDay(index: 1, stops: [museum, huqiu]),
+            ItineraryDay(index: 2, stops: [liuyuan])
+        ]
+        model.itineraryDays = days
+        model.toggleVisitLock(zhuozheng, in: 0)
+
+        // 1. Move to target afternoon
+        model.adjustmentText = "把第二天的虎丘挪到第三天下午，酒店每晚不超过600元"
+        await model.applyAdjustment()
+        XCTAssertEqual(model.itineraryDays[2].stops.map(\.name), ["留园", "虎丘"])
+        XCTAssertEqual(model.accommodationMaxNightlyPrice, 600)
+        model.undoReconfiguration()
+        XCTAssertEqual(model.itineraryDays, days)
+        XCTAssertNil(model.accommodationMaxNightlyPrice)
+
+        // 2. Move to specific clock time (locks the target slot, undoable in one step)
+        model.adjustmentText = "把第二天的虎丘挪到第三天下午2点半"
+        await model.applyAdjustment()
+        XCTAssertEqual(model.itineraryDays[2].stops.map(\.name), ["留园", "虎丘"])
+        let pinnedLock = model.planLocks.visits.first { $0.placeID == huqiu.id }
+        XCTAssertTrue(pinnedLock?.timeText?.hasPrefix("14:30–") == true)
+        model.undoReconfiguration()
+        XCTAssertEqual(model.itineraryDays, days)
+        XCTAssertNil(model.planLocks.visits.first { $0.placeID == huqiu.id })
+
+        // 3. Ambiguous replacement candidate clarifies without mutating
+        model.adjustmentText = "把第二天的虎丘换成苏州"
+        await model.applyAdjustment()
+        XCTAssertEqual(model.itineraryDays, days)
+        XCTAssertTrue(model.noticeMessage?.contains("多个候选") == true)
+
+        // 4. Locked stop cannot be replaced
+        model.adjustmentText = "把第一天的拙政园换成寒山寺"
+        await model.applyAdjustment()
+        XCTAssertEqual(model.itineraryDays, days)
+        XCTAssertTrue(model.noticeMessage?.contains("已锁定") == true)
+
+        // 5. Unique replacement from guide knowledge succeeds and undoes cleanly
+        model.adjustmentText = "把第二天的虎丘换成寒山寺，拙政园时间不动"
+        await model.applyAdjustment()
+        XCTAssertEqual(model.itineraryDays[1].stops.map(\.name), ["苏州博物馆", "寒山寺"])
+        XCTAssertTrue(model.canUndoReconfiguration)
+        model.undoReconfiguration()
+        XCTAssertEqual(model.itineraryDays, days)
     }
 
     @MainActor

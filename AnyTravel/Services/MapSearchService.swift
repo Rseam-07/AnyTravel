@@ -260,37 +260,45 @@ struct MapSearchService {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
-        let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = "\(destination.title) \(trimmed)"
-        request.region = destination.region
-        request.resultTypes = .pointOfInterest
-
-        let response = try await MKLocalSearch(request: request).start()
         let center = CLLocation(
             latitude: destination.coordinate.latitude,
             longitude: destination.coordinate.longitude
         )
         var seen = Set<String>()
+        var places: [TravelPlace] = []
 
-        var places = response.mapItems.compactMap { item -> TravelPlace? in
-            guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty else {
-                return nil
+        for guidePlace in guideKnowledge.places(for: destination.title)
+        where guidePlace.name.localizedCaseInsensitiveContains(trimmed) {
+            let key = deduplicationKey(name: guidePlace.name, coordinate: guidePlace.coordinate.clLocationCoordinate)
+            if seen.insert(key).inserted {
+                places.append(guidePlace)
             }
-            let coordinate = item.anyTravelCoordinate
-            guard center.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) <= 60_000 else {
-                return nil
-            }
-            let key = deduplicationKey(name: name, coordinate: coordinate)
-            guard seen.insert(key).inserted else { return nil }
-            return TravelPlace(
-                name: name,
-                address: item.anyTravelAddress,
-                coordinate: Coordinate(coordinate),
-                interest: interest
-            )
         }
-        .sorted {
-            distance(from: center, to: $0.coordinate) < distance(from: center, to: $1.coordinate)
+
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = "\(destination.title) \(trimmed)"
+        request.region = destination.region
+        request.resultTypes = .pointOfInterest
+
+        if let response = try? await MKLocalSearch(request: request).start() {
+            let mapPlaces = response.mapItems.compactMap { item -> TravelPlace? in
+                guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty else {
+                    return nil
+                }
+                let coordinate = item.anyTravelCoordinate
+                guard center.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) <= 60_000 else {
+                    return nil
+                }
+                let key = deduplicationKey(name: name, coordinate: coordinate)
+                guard seen.insert(key).inserted else { return nil }
+                return TravelPlace(
+                    name: name,
+                    address: item.anyTravelAddress,
+                    coordinate: Coordinate(coordinate),
+                    interest: interest
+                )
+            }
+            places.append(contentsOf: mapPlaces)
         }
         if amapClient.isConfigured,
            let amapPlaces = try? await amapClient.search(

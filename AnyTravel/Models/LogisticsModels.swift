@@ -118,6 +118,7 @@ enum TravelProvider: String, CaseIterable, Codable, Hashable, Identifiable, Send
     case rollingGo
     case railway12306
     case propertyOfficial
+    case attractionOfficial
     case anyTravelEstimate
 
     var id: Self { self }
@@ -133,6 +134,7 @@ enum TravelProvider: String, CaseIterable, Codable, Hashable, Identifiable, Send
         case .rollingGo: "道旅 RollingGo"
         case .railway12306: "铁路12306"
         case .propertyOfficial: "住宿官网"
+        case .attractionOfficial: "景区官方票价政策"
         case .anyTravelEstimate: "AnyTravel 估算"
         }
     }
@@ -731,6 +733,8 @@ struct ScheduleItem: Hashable, Identifiable, Sendable {
     let title: String
     let detail: String
     let placeID: TravelPlace.ID?
+    var visitStartMinute: Int? = nil
+    var hasTimeConflict = false
 }
 
 enum PlanMapFocus: String, CaseIterable, Identifiable {

@@ -23,12 +23,14 @@
 		2C9F312BE7B600D9DE74B624 /* RollingGoDirectClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5BB6208705D557AD54EB1CA /* RollingGoDirectClientTests.swift */; };
 		2CFCED69751E67221E0020C1 /* CompletePlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE7205A4429DDD1E2DEB8827 /* CompletePlanTests.swift */; };
 		31CD090CE4E030F848619709 /* AttractionSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26B0D5605539FC81ECE5F445 /* AttractionSelectionView.swift */; };
+		346D4877C886C4392D62EA64 /* trip-optimizer-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 586CC390B9C92693619C3D42 /* trip-optimizer-LICENSE.txt */; };
 		3492409978593094B79AF917 /* PlanPacingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA21B2A889F7EAC5B340FF45 /* PlanPacingService.swift */; };
 		36219E7C016E0AD621A73745 /* HiltonOfficialDirectClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8E95FBC2C743BFF1E595FC2 /* HiltonOfficialDirectClientTests.swift */; };
 		368891E89AB7D639E027671F /* ItineraryEditingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63BC96FA0D8051AF60149EFE /* ItineraryEditingTests.swift */; };
 		3688EFDAC50BA86821793C22 /* PlannerMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0904A68C6123202AD835E000 /* PlannerMapView.swift */; };
 		4033BDB512F592599EE0CA93 /* RoutePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 302EBC8F7BC06284F1922AB4 /* RoutePlanner.swift */; };
 		428E721D68D17A946EA18820 /* ItineraryEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A967FB8EE0FB4B887D0175E /* ItineraryEditorView.swift */; };
+		4A263FD6E874D9DBD0A7B4A2 /* libxlsxwriter in Frameworks */ = {isa = PBXBuildFile; productRef = D6C3383A5CD11D630496965D /* libxlsxwriter */; };
 		50854096FC7923D527467381 /* NativeTransportOptionMergerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86557FF7C0315DE04ADCE2EF /* NativeTransportOptionMergerTests.swift */; };
 		5AB74A309D10C2C072F7726F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 9F1E17F823F0E156E2C00159 /* LaunchScreen.storyboard */; };
 		5C718904F4955B8B9C73D078 /* PricingBackendClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2353D8B73835CB2F2F4DF34C /* PricingBackendClient.swift */; };
@@ -37,6 +39,7 @@
 		62A84C24776EC359E6548902 /* AnyTravelApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41FADCE1FA511DF1D55DC434 /* AnyTravelApp.swift */; };
 		6DA099CCB4E02F7097702B49 /* AccorOfficialDirectClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A8B49858CE9402B2AE1AFC /* AccorOfficialDirectClient.swift */; };
 		6E98D4E0156C4F7401560DA8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1461DC9B52A3BEF4D6A6C680 /* Assets.xcassets */; };
+		6F36BE5236C6FA89FABB2D42 /* TripWorkbook.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCAC2CE1FF8F4B8691310447 /* TripWorkbook.swift */; };
 		72D386A6B96F30B22566C974 /* QunarFlightDirectClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E17365E6039D425B046DF4D0 /* QunarFlightDirectClientTests.swift */; };
 		76F95B920D5A4083CFB2AF83 /* LocalTransferService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C1C86C8A21DE06BE8CEE933 /* LocalTransferService.swift */; };
 		79848EF49169FDF5AC260CF6 /* DomesticGuideKnowledgeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B50D289AEF2D332A91FD2A5 /* DomesticGuideKnowledgeStore.swift */; };
@@ -65,6 +68,7 @@
 		BF845AECFE57B36A85A65ED4 /* RollingGoDirectClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 643378348B1B3036FB9FAD78 /* RollingGoDirectClient.swift */; };
 		C03AEC237C189C7C2604D2C7 /* DomesticGuideKnowledge.json in Resources */ = {isa = PBXBuildFile; fileRef = BD57E155A9ADA8D8097189EC /* DomesticGuideKnowledge.json */; };
 		C0A8C678B53FC56B641AA523 /* AnyTravelUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B81C0BB306081081033D8C /* AnyTravelUITests.swift */; };
+		C62FCDA5E30A661FB25D1E38 /* libxlsxwriter-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 51397271EEAD9D5952D2340E /* libxlsxwriter-LICENSE.txt */; };
 		CD1081C810926CE7EE341A7E /* LogisticsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43B1CFD8054240E1BE35E4E3 /* LogisticsModels.swift */; };
 		D75CF8FE6EDC40118A43E226 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49E30E07D4E0E9B6AB77A52E /* RootView.swift */; };
 		D786737FC1C40A1FBD1EE33B /* SavedTripsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85483BC8AD5BDB87C5606E62 /* SavedTripsView.swift */; };
@@ -132,6 +136,8 @@
 		4A3517683514760C14F4F15B /* ProviderAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderAccount.swift; sourceTree = "<group>"; };
 		4AAE82ECAEB622DF3A7E6C5D /* MapSearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapSearchService.swift; sourceTree = "<group>"; };
 		4EEE001D5472BC5641E2F56B /* AccommodationIdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccommodationIdentityTests.swift; sourceTree = "<group>"; };
+		51397271EEAD9D5952D2340E /* libxlsxwriter-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "libxlsxwriter-LICENSE.txt"; sourceTree = "<group>"; };
+		586CC390B9C92693619C3D42 /* trip-optimizer-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "trip-optimizer-LICENSE.txt"; sourceTree = "<group>"; };
 		5BDAC18E555181D3AF5FDC2E /* TravelAssistantClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelAssistantClient.swift; sourceTree = "<group>"; };
 		5C1C86C8A21DE06BE8CEE933 /* LocalTransferService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalTransferService.swift; sourceTree = "<group>"; };
 		5E5F5C464A43AF556B5CC083 /* TripStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripStoreTests.swift; sourceTree = "<group>"; };
@@ -169,6 +175,7 @@
 		BECA0B21574804B01B154F89 /* AnyTravel.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AnyTravel.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C87B6F21306B8EE6070158D9 /* FliggyFlightDirectClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FliggyFlightDirectClient.swift; sourceTree = "<group>"; };
 		CA30B0CFA824CB09234F13AC /* NativeFlightOptionMerger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeFlightOptionMerger.swift; sourceTree = "<group>"; };
+		CCAC2CE1FF8F4B8691310447 /* TripWorkbook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripWorkbook.swift; sourceTree = "<group>"; };
 		D162B8D579993565AA3AF791 /* DomesticGuideKnowledgeStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DomesticGuideKnowledgeStoreTests.swift; sourceTree = "<group>"; };
 		D2B81C0BB306081081033D8C /* AnyTravelUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnyTravelUITests.swift; sourceTree = "<group>"; };
 		D5A8B49858CE9402B2AE1AFC /* AccorOfficialDirectClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccorOfficialDirectClient.swift; sourceTree = "<group>"; };
@@ -181,6 +188,17 @@
 		F8E95FBC2C743BFF1E595FC2 /* HiltonOfficialDirectClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HiltonOfficialDirectClientTests.swift; sourceTree = "<group>"; };
 		F917449BD30488468484DB86 /* TourismPlanningPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TourismPlanningPolicy.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		FEEBCA11592504B542029F64 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4A263FD6E874D9DBD0A7B4A2 /* libxlsxwriter in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		0021EB5828D8F1433B2D75AA /* Settings */ = {
@@ -264,7 +282,9 @@
 				1461DC9B52A3BEF4D6A6C680 /* Assets.xcassets */,
 				BD57E155A9ADA8D8097189EC /* DomesticGuideKnowledge.json */,
 				9F1E17F823F0E156E2C00159 /* LaunchScreen.storyboard */,
+				51397271EEAD9D5952D2340E /* libxlsxwriter-LICENSE.txt */,
 				0833DB3FB378275BAD135517 /* PrivacyInfo.xcprivacy */,
+				586CC390B9C92693619C3D42 /* trip-optimizer-LICENSE.txt */,
 			);
 			name = Resources;
 			path = AnyTravel/Resources;
@@ -352,6 +372,7 @@
 				302EBC8F7BC06284F1922AB4 /* RoutePlanner.swift */,
 				F917449BD30488468484DB86 /* TourismPlanningPolicy.swift */,
 				5BDAC18E555181D3AF5FDC2E /* TravelAssistantClient.swift */,
+				CCAC2CE1FF8F4B8691310447 /* TripWorkbook.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -424,6 +445,7 @@
 			buildPhases = (
 				4E6E8CA02C44CE0E2C762F60 /* Sources */,
 				34833BC8C455E13F418586A4 /* Resources */,
+				FEEBCA11592504B542029F64 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -431,6 +453,7 @@
 			);
 			name = AnyTravel;
 			packageProductDependencies = (
+				D6C3383A5CD11D630496965D /* libxlsxwriter */,
 			);
 			productName = AnyTravel;
 			productReference = BECA0B21574804B01B154F89 /* AnyTravel.app */;
@@ -477,6 +500,9 @@
 			);
 			mainGroup = 048292E999D7568B8EE79B88;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				7333EAB126B668145DEEB7A2 /* XCRemoteSwiftPackageReference "libxlsxwriter" */,
+			);
 			preferredProjectObjectVersion = 90;
 			productRefGroup = CE6DE9201AF0EDFCF7462574 /* Products */;
 			projectDirPath = "";
@@ -499,6 +525,8 @@
 				5AB74A309D10C2C072F7726F /* LaunchScreen.storyboard in Resources */,
 				7A636E096AC05DD145055CD7 /* PrivacyInfo.xcprivacy in Resources */,
 				995EC10FA655E542E3461886 /* ServiceDefaults.json in Resources */,
+				C62FCDA5E30A661FB25D1E38 /* libxlsxwriter-LICENSE.txt in Resources */,
+				346D4877C886C4392D62EA64 /* trip-optimizer-LICENSE.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -557,6 +585,7 @@
 				A4E194A98010010F95FCE069 /* TripConditionsView.swift in Sources */,
 				8960F02004C65CFD839977E3 /* TripModels.swift in Sources */,
 				E2E5379DF4AEF5E9309D7F7C /* TripStore.swift in Sources */,
+				6F36BE5236C6FA89FABB2D42 /* TripWorkbook.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -906,6 +935,25 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		7333EAB126B668145DEEB7A2 /* XCRemoteSwiftPackageReference "libxlsxwriter" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/jmcnamara/libxlsxwriter.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.2.5;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D6C3383A5CD11D630496965D /* libxlsxwriter */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7333EAB126B668145DEEB7A2 /* XCRemoteSwiftPackageReference "libxlsxwriter" */;
+			productName = libxlsxwriter;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 025B0827C333E3703D940564 /* Project object */;
 }

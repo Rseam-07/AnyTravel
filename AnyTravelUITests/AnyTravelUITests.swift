@@ -264,6 +264,19 @@ final class AnyTravelUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["住宿比价 · 1/1家"].waitForExistence(timeout: 3))
     }
 
+    func testBudgetWorkbookOpensSystemShareSheet() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-ready"]
+        app.launch()
+        let menu = app.buttons["plan-export-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 6))
+        menu.tap()
+        let workbook = app.buttons["导出 Excel 行程和预算表"]
+        XCTAssertTrue(workbook.waitForExistence(timeout: 3))
+        workbook.tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 12))
+    }
+
     func testCompletePlanExportsPDFToSystemShareSheet() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-test-ready"]

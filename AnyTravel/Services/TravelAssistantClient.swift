@@ -113,7 +113,7 @@ struct TravelAssistantClient {
             try Self.validate(response: response, data: data)
             do {
                 let decoded = try JSONDecoder.anyTravelAssistant.decode(TravelAssistantInterpretation.self, from: data)
-                return Self.validated(decoded, places: payload.context.places)
+                return Self.validated(decoded, request: payload)
             } catch let error as TravelAssistantError {
                 throw error
             } catch {
@@ -181,7 +181,7 @@ struct TravelAssistantClient {
         }
         interpretation.model = model
         interpretation.capturedAt = .now
-        return Self.validated(interpretation, places: payload.context.places)
+        return Self.validated(interpretation, request: payload)
     }
 
     private func sendJSON<Value: Encodable>(_ value: Value, to url: URL) async throws -> (Data, URLResponse) {
@@ -204,9 +204,12 @@ struct TravelAssistantClient {
 
     private static func validated(
         _ interpretation: TravelAssistantInterpretation,
-        places: [TravelAssistantPlaceContext]
+        request: TravelAssistantRequest
     ) -> TravelAssistantInterpretation {
-        let canonicalPlaces = Dictionary(uniqueKeysWithValues: places.map { ($0.name.normalizedAssistantName, $0.name) })
+        let intent = PlannerIntentParser().parse(request.input)
+        let containsOrdinal = request.input.range(of: #"第\s*[0-9一二两三四五六七八九十]+\s*天"#, options: .regularExpression) != nil
+        let canonicalPlaces = Dictionary(grouping: request.context.places, by: { $0.name.normalizedAssistantName })
+            .compactMapValues { $0.count == 1 ? $0.first?.name : nil }
         let actions = interpretation.actions.compactMap { action -> TravelAssistantAction? in
             switch action.type {
             case .setDestination, .setOrigin:
@@ -220,6 +223,10 @@ struct TravelAssistantClient {
             case .setLongDistanceMode:
                 return ["train", "flight", "driving", "coach", "auto"].contains(action.value) ? action : nil
             case .setDayCount:
+                if containsOrdinal {
+                    guard let days = intent.dayCount else { return nil }
+                    return .init(type: .setDayCount, value: String(days))
+                }
                 guard let number = Int(action.value) else { return nil }
                 return TravelAssistantAction(type: .setDayCount, value: String(min(max(number, 1), 7)))
             case .setTravelers:
@@ -243,7 +250,9 @@ struct TravelAssistantClient {
             case .setMobility:
                 return ["none", "stroller", "wheelchair"].contains(action.value) ? action : nil
             case .setBudget:
-                guard let number = Int(action.value) else { return nil }
+                // A nightly cap and the trip budget can appear in the same response.
+                let proposed = intent.accommodationMaxPrice != nil ? intent.budgetPerPerson : Int(action.value)
+                guard let number = proposed else { return nil }
                 return TravelAssistantAction(type: .setBudget, value: String(min(max(number, 1_000), 30_000)))
             case .setStartDate, .setEndDate:
                 guard Self.dayFormatter.date(from: action.value) != nil else { return nil }

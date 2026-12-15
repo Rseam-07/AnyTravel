@@ -4,6 +4,7 @@ import UIKit
 
 enum PlanExportFormat: String, Sendable {
     case pdf
+    case workbook
     case calendar
     case pdfAndCalendar
 }
@@ -70,6 +71,9 @@ struct PlanExportService {
         try FileManager.default.createDirectory(at: exportRoot, withIntermediateDirectories: true)
 
         switch format {
+        case .workbook:
+            let url = exportURL(for: payload, pathExtension: "xlsx")
+            return [try await TripWorkbook(payload).write(to: url)]
         case .pdf:
             return [try await makePDF(payload: payload, includeMap: includeMap)]
         case .calendar:

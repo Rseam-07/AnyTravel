@@ -346,6 +346,155 @@ final class PricingBackendClientTests: XCTestCase {
     }
 
     @MainActor
+    func testDailyTicketsUseVisitDateAndExcludePackagesAndUnknownAmounts() async throws {
+        let palace = UUID(), garden = UUID(), missing = UUID()
+        PricingURLProtocol.requestHandler = { @Sendable request in
+            let json = try Self.ticketRequestBody(request)
+            let attractions = try XCTUnwrap(json["attractions"] as? [[String: Any]])
+            let firstDay = attractions.first?["id"] as? String == garden.uuidString
+            XCTAssertEqual(json["visitDate"] as? String, firstDay ? "2026-10-31" : "2026-11-01")
+            let quotes: [[String: Any]] = attractions.map { item in
+                let id = item["id"] as? String
+                return ["attractionID": id ?? "", "attractionName": item["name"] ?? "",
+                        "provider": firstDay ? "qunar" : "official-policy",
+                        "priceType": firstDay ? "relatedProduct" : "admission",
+                        "amountCNY": id == missing.uuidString ? NSNull() as Any : (firstDay ? 20 : 40),
+                        "unit": "perPerson", "kind": "indicative",
+                        "capturedAt": "2026-10-01T00:00:00.000Z", "note": "测试数据"]
+            }
+            let data = try JSONSerialization.data(withJSONObject: [
+                "quotes": quotes, "diagnostics": [["provider": "qunar", "status": "ok"]],
+                "capturedAt": "2026-10-01T00:00:00.123Z", "cached": false
+            ])
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+        }
+        func sight(_ id: UUID, _ name: String) -> TravelPlace {
+            TravelPlace(id: id, name: name, address: "", coordinate: Coordinate(latitude: 39, longitude: 116), interest: .culture)
+        }
+        let days = [ItineraryDay(index: 0, stops: [sight(garden, "颐和园")]),
+                    ItineraryDay(index: 1, stops: [sight(palace, "故宫"), sight(missing, "待核")])]
+        let start = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 31)))
+        let result = try await makeClient().client.enrichTicketQuotes(days, destination: "北京", visitDate: start)
+        XCTAssertEqual(result.receivedCount, 1)
+        XCTAssertNil(result.value[0].stops[0].ticketQuote)
+        XCTAssertEqual(result.value[1].stops[0].ticketQuote?.provider, .attractionOfficial)
+        XCTAssertEqual(result.value[1].stops[0].ticketQuote?.amountCNY, 40)
+        XCTAssertEqual(result.value[1].stops[0].ticketQuote?.kind, .indicative)
+        XCTAssertNil(result.value[1].stops[1].ticketQuote)
+        let verified = try XCTUnwrap(result.value[1].stops[0].ticketQuote?.capturedAt)
+        XCTAssertEqual(result.capturedAt.timeIntervalSince(verified), 0.123, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testMissingVisitDateClearsSavedTicketsWithoutSendingARequest() async throws {
+        PricingURLProtocol.requestHandler = { _ in
+            XCTFail("An undated trip must not request date-specific prices")
+            throw URLError(.badURL)
+        }
+        let days = [ItineraryDay(index: 1, stops: [previouslyPricedSight("故宫")])]
+        let result = try await makeClient().client.enrichTicketQuotes(days, destination: "北京", visitDate: nil)
+        XCTAssertEqual(result.receivedCount, 0)
+        XCTAssertEqual(result.value[0].stops[0].id, days[0].stops[0].id)
+        XCTAssertNil(result.value[0].stops[0].ticketQuote)
+        XCTAssertEqual(days[0].stops[0].ticketQuote?.amountCNY, 60)
+    }
+
+    @MainActor
+    func testTicketRefreshClearsFailedDaysAndKeepsOnlyMatchingNewAdmissions() async throws {
+        let palace = previouslyPricedSight("故宫")
+        let failed = previouslyPricedSight("颐和园")
+        let palaceID = palace.id
+        let failedID = failed.id
+        let unmatched = previouslyPricedSight("景山")
+        let days = [
+            ItineraryDay(index: 0, stops: [failed]),
+            ItineraryDay(index: 1, stops: [palace]),
+            ItineraryDay(index: 2, stops: [unmatched])
+        ]
+        PricingURLProtocol.requestHandler = { @Sendable request in
+            let body = try Self.ticketRequestBody(request)
+            let date = try XCTUnwrap(body["visitDate"] as? String)
+            let response = HTTPURLResponse(url: request.url!, statusCode: date == "2026-10-31" ? 503 : 200,
+                                           httpVersion: nil, headerFields: nil)!
+            if date == "2026-10-31" { return (response, Data()) }
+            if date == "2026-11-02" {
+                return (response, Data("""
+                {"quotes":[],"diagnostics":[{"provider":"qunar","status":"failed"}],
+                 "capturedAt":"2026-10-01T00:00:00Z","cached":false}
+                """.utf8))
+            }
+            XCTAssertEqual(date, "2026-11-01")
+            func quote(_ id: UUID, _ visit: String, _ price: Double, type: String = "admission") -> [String: Any] {
+                ["attractionID": id.uuidString, "attractionName": "故宫", "provider": "official-policy",
+                 "priceType": type, "amountCNY": price, "visitDate": visit, "unit": "perPerson",
+                 "kind": "indicative", "capturedAt": "2026-10-01T00:00:00.000Z", "note": "测试数据"]
+            }
+            let quotes = [
+                quote(palaceID, "2026-10-31", 60),
+                quote(failedID, date, 88),
+                quote(palaceID, date, 15.5, type: "relatedProduct"),
+                quote(palaceID, date, 40)
+            ]
+            let data = try JSONSerialization.data(withJSONObject: [
+                "visitDate": date, "quotes": quotes, "diagnostics": [["provider": "official-policy", "status": "ok"]],
+                "capturedAt": "2026-10-01T00:00:00.456Z", "cached": false
+            ])
+            return (response, data)
+        }
+        let start = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 31)))
+        let result = try await makeClient().client.enrichTicketQuotes(days, destination: "北京", visitDate: start)
+        XCTAssertEqual(result.receivedCount, 1)
+        XCTAssertEqual(result.issues.count, 2)
+        XCTAssertEqual(result.value.map(\.index), [0, 1, 2])
+        XCTAssertNil(result.value[0].stops[0].ticketQuote)
+        XCTAssertEqual(result.value[1].stops[0].ticketQuote?.amountCNY, 40)
+        XCTAssertNil(result.value[2].stops[0].ticketQuote)
+    }
+
+    @MainActor
+    func testSingleLaterDayUsesItsIndexAndRejectsResponseForDifferentDay() async throws {
+        PricingURLProtocol.requestHandler = { @Sendable request in
+            let body = try Self.ticketRequestBody(request)
+            XCTAssertEqual(body["visitDate"] as? String, "2026-11-01")
+            let data = Data("""
+            {"visitDate":"2026-10-31","quotes":[],"diagnostics":[],
+             "capturedAt":"2026-10-01T00:00:00.000Z","cached":true}
+            """.utf8)
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+        }
+        let start = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 31)))
+        let days = [ItineraryDay(index: 1, stops: [previouslyPricedSight("故宫")])]
+        do {
+            _ = try await makeClient().client.enrichTicketQuotes(days, destination: "北京", visitDate: start)
+            XCTFail("The server returned prices for another day")
+        } catch let error as PricingBackendError {
+            XCTAssertEqual(error, .invalidResponse)
+        }
+    }
+
+    private static func ticketRequestBody(_ request: URLRequest) throws -> [String: Any] {
+        var body = request.httpBody ?? Data()
+        if body.isEmpty, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let bytes = stream.read(&buffer, maxLength: buffer.count)
+                guard bytes > 0 else { break }
+                body.append(contentsOf: buffer.prefix(bytes))
+            }
+        }
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+    }
+
+    @MainActor
+    private func previouslyPricedSight(_ name: String) -> TravelPlace {
+        TravelPlace(name: name, address: "北京", coordinate: Coordinate(latitude: 39, longitude: 116), interest: .culture,
+                    ticketQuote: ProviderQuote(provider: .attractionOfficial, amountCNY: 60, unit: .perPerson,
+                                               kind: .indicative, note: "改期前保存的价格"))
+    }
+
+    @MainActor
     func testHTTPFailureIsReportedInsteadOfSilentlyReturningOldCards() async throws {
         PricingURLProtocol.requestHandler = { request in
             let body = Data(#"{"error":"rate_limit"}"#.utf8)

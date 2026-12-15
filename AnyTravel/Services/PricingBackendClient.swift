@@ -358,16 +358,79 @@ struct PricingBackendClient {
         }
     }
 
+    // A saved quote's capturedAt is its retrieval time, not its visit date.
+    // Invalidate before changing dates, even if the subsequent lookup fails.
+    static func clearingTicketQuotes(in days: [ItineraryDay]) -> [ItineraryDay] {
+        var cleared = days
+        for day in cleared.indices {
+            for stop in cleared[day].stops.indices where cleared[day].stops[stop].ticketQuote != nil {
+                cleared[day].stops[stop].ticketQuote = nil
+            }
+        }
+        return cleared
+    }
+
     func enrichTicketQuotes(
         _ days: [ItineraryDay],
         destination: String,
         visitDate: Date?
     ) async throws -> PricingEnrichmentResult<[ItineraryDay]> {
+        try Task.checkCancellation()
+        let unpriced = Self.clearingTicketQuotes(in: days)
+        guard let start = visitDate, !days.isEmpty else {
+            return PricingEnrichmentResult(value: unpriced, receivedCount: 0, capturedAt: .now,
+                                           isCached: false, issues: [])
+        }
         guard let baseURL = configuredBaseURL() else { throw PricingBackendError.serviceNotConfigured }
-        let attractions = days.flatMap(\.stops).filter { $0.interest != .food }
+        // visitDate is the start of the trip, even for a single nonzero day index.
+        // The service accepts one visit date per request. Keep at most two
+        // dated requests in flight. Preserve day order even if they finish out of order.
+        var combined = PricingEnrichmentResult(value: unpriced, receivedCount: 0, capturedAt: Date.distantPast,
+                                               isCached: true, issues: [])
+        for first in stride(from: 0, to: days.count, by: 2) {
+            try Task.checkCancellation()
+            let indices = first..<min(first + 2, days.count)
+            let tasks = indices.map { index in
+                let day = unpriced[index]
+                return Task {
+                    try Task.checkCancellation()
+                    guard let date = Calendar.current.date(byAdding: .day, value: day.index, to: start) else {
+                        throw PricingBackendError.missingDates
+                    }
+                    return try await self.fetchDayTickets(day, destination: destination, visitDate: date, baseURL: baseURL)
+                }
+            }
+            for (index, task) in zip(indices, tasks) {
+                do {
+                    let result = try await withTaskCancellationHandler {
+                        try await task.value
+                    } onCancel: {
+                        tasks.forEach { $0.cancel() }
+                    }
+                    try Task.checkCancellation()
+                    combined.value[index] = result.value
+                    combined.receivedCount += result.receivedCount
+                    combined.capturedAt = max(combined.capturedAt, result.capturedAt)
+                    combined.isCached = combined.isCached && result.isCached
+                    combined.issues += result.issues
+                } catch {
+                    try Task.checkCancellation()
+                    combined.issues.append(.init(provider: "景点门票", status: "failed",
+                                                 detail: "第\(days[index].index + 1)天查询失败"))
+                }
+            }
+        }
+        if combined.capturedAt == .distantPast { throw PricingBackendError.invalidResponse }
+        return combined
+    }
+
+    private func fetchDayTickets(
+        _ day: ItineraryDay, destination: String, visitDate: Date, baseURL: URL
+    ) async throws -> PricingEnrichmentResult<ItineraryDay> {
+        let attractions = day.stops.filter { $0.interest != .food }
         guard !attractions.isEmpty else {
             return PricingEnrichmentResult(
-                value: days,
+                value: day,
                 receivedCount: 0,
                 capturedAt: .now,
                 isCached: false,
@@ -378,7 +441,7 @@ struct PricingBackendClient {
         let endpoint = baseURL.appendingPathComponent("v1/quotes/tickets")
         let requestBody = TicketQuoteRequest(
             destination: destination,
-            visitDate: visitDate.map(Self.dayFormatter.string(from:)),
+            visitDate: Self.dayFormatter.string(from: visitDate),
             attractions: attractions.map {
                 .init(id: $0.id, name: $0.name, address: $0.address)
             }
@@ -396,15 +459,18 @@ struct PricingBackendClient {
                 throw Self.httpError(response: response, data: data)
             }
             let payload = try JSONDecoder.anyTravelPricing.decode(TicketQuoteResponse.self, from: data)
-            let recognizedCount = payload.quotes.filter {
-                TravelProvider(backendName: $0.provider) != nil && $0.amountCNY >= 0
-            }.count
-            let completedLookup = payload.diagnostics.contains {
-                $0.status == "ok" || $0.status == "no_matching_quotes"
+            if let returnedDate = payload.visitDate, returnedDate != requestBody.visitDate {
+                throw PricingBackendError.invalidResponse
             }
+            let requestedIDs = Set(attractions.map(\.id))
+            let admissions = payload.quotes.filter {
+                $0.isAdmission && requestedIDs.contains($0.attractionID)
+                    && ($0.visitDate == nil || $0.visitDate == requestBody.visitDate)
+            }
+            let quotesByID = Dictionary(admissions.map { ($0.attractionID, $0) }, uniquingKeysWith: { first, _ in first })
             return PricingEnrichmentResult(
-                value: merge(payload.quotes, into: days, clearUnmatched: completedLookup),
-                receivedCount: recognizedCount,
+                value: merge(quotesByID, into: day),
+                receivedCount: quotesByID.count,
                 capturedAt: payload.capturedAt,
                 isCached: payload.cached,
                 issues: payload.diagnostics.compactMap(\.providerIssue)
@@ -494,7 +560,7 @@ struct PricingBackendClient {
                     provider: provider,
                     amountCNY: quote.amountCNY,
                     unit: quote.unit == "total" ? .total : .perNight,
-                    kind: quote.kind == "indicative" ? .indicative : .live,
+                    kind: provider != .attractionOfficial && quote.kind == "live" ? .live : .indicative,
                     capturedAt: quote.capturedAt,
                     bookingURL: quote.bookingURL,
                     note: quote.note,
@@ -515,41 +581,23 @@ struct PricingBackendClient {
         }
     }
 
-    private func merge(
-        _ backendQuotes: [BackendTicketQuote],
-        into days: [ItineraryDay],
-        clearUnmatched: Bool
-    ) -> [ItineraryDay] {
-        let quotesByID = Dictionary(uniqueKeysWithValues: backendQuotes.map { ($0.attractionID, $0) })
-        return days.map { day in
-            var updatedDay = day
-            updatedDay.stops = day.stops.map { place in
-                let quote = quotesByID[place.id] ?? backendQuotes.first {
-                    Self.normalizedName($0.attractionName) == Self.normalizedName(place.name)
-                }
-                guard let quote else {
-                    guard clearUnmatched, place.ticketQuote?.provider == .qunar else { return place }
-                    var updatedPlace = place
-                    updatedPlace.ticketQuote = nil
-                    return updatedPlace
-                }
-                guard let provider = TravelProvider(backendName: quote.provider),
-                      quote.amountCNY >= 0 else { return place }
-                var updatedPlace = place
-                updatedPlace.ticketQuote = ProviderQuote(
-                    provider: provider,
-                    amountCNY: quote.amountCNY,
-                    unit: quote.unit == "total" ? .total : .perPerson,
-                    kind: quote.kind == "indicative" ? .indicative : .live,
-                    capturedAt: quote.capturedAt,
-                    bookingURL: quote.bookingURL,
-                    note: quote.note,
-                    displayPriceText: quote.displayPriceText
-                )
-                return updatedPlace
-            }
-            return updatedDay
+    private func merge(_ quotesByID: [UUID: BackendTicketQuote], into day: ItineraryDay) -> ItineraryDay {
+        var updated = day
+        for index in day.stops.indices {
+            guard let quote = quotesByID[day.stops[index].id],
+                  let provider = TravelProvider(backendName: quote.provider) else { continue }
+            updated.stops[index].ticketQuote = ProviderQuote(
+                provider: provider,
+                amountCNY: quote.admissionAmount,
+                unit: quote.unit == "total" ? .total : .perPerson,
+                kind: quote.kind == "indicative" ? .indicative : .live,
+                capturedAt: quote.capturedAt,
+                bookingURL: quote.bookingURL,
+                note: quote.note,
+                displayPriceText: quote.displayPriceText
+            )
         }
+        return updated
     }
 
     private func makeTransportOption(
@@ -795,11 +843,12 @@ private struct TicketQuoteRequest: Codable {
     }
 
     var destination: String
-    var visitDate: String?
+    var visitDate: String
     var attractions: [Attraction]
 }
 
 private struct TicketQuoteResponse: Codable {
+    var visitDate: String?
     var quotes: [BackendTicketQuote]
     var diagnostics: [BackendDiagnostic]
     var capturedAt: Date
@@ -922,7 +971,18 @@ private struct BackendTicketQuote: Codable {
     var attractionID: UUID
     var attractionName: String
     var provider: String
-    var amountCNY: Int
+    var priceType: String?
+    var visitDate: String?
+    // Related products may have fractional prices. They must not make a
+    // valid admission quote elsewhere in the same response undecodable.
+    var amountCNY: Double?
+    var admissionAmount: Int? { amountCNY.flatMap { Int(exactly: $0) } }
+
+    var isAdmission: Bool {
+        guard let amount = admissionAmount, amount >= 0, TravelProvider(backendName: provider) != nil else { return false }
+        // Legacy free admission responses predate priceType. Older paid floor prices are ambiguous.
+        return priceType == "admission" || (priceType == nil && amount == 0)
+    }
     var unit: String
     var kind: String
     var capturedAt: Date
@@ -934,7 +994,15 @@ private struct BackendTicketQuote: Codable {
 private extension JSONDecoder {
     static let anyTravelPricing: JSONDecoder = {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .custom { value in
+            let container = try value.singleValueContainer()
+            let text = try container.decode(String.self)
+            let format = Date.ISO8601FormatStyle(includingFractionalSeconds: text.contains("."))
+            guard let date = try? format.parse(text) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO 8601 date")
+            }
+            return date
+        }
         return decoder
     }()
 }
@@ -950,6 +1018,7 @@ private extension TravelProvider {
         case "skyscanner": self = .skyscanner
         case "rollinggo", "dida": self = .rollingGo
         case "12306", "railway12306": self = .railway12306
+        case "official-policy": self = .attractionOfficial
         case "official", "propertyofficial", "hilton-official", "accor-official": self = .propertyOfficial
         default: return nil
         }

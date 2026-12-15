@@ -15,7 +15,7 @@ struct TripConditionsView: View {
                         "同行人数：\(model.draft.logistics.effectiveTotalTravelers)人",
                         value: Binding(
                             get: { model.draft.logistics.effectiveTotalTravelers },
-                            set: model.setTotalTravelerCount
+                            set: { model.setTotalTravelerCount($0) }
                         ),
                         in: 1...8
                     )
@@ -43,7 +43,7 @@ struct TripConditionsView: View {
                         "成人：\(model.draft.logistics.effectiveAdults)人",
                         value: Binding(
                             get: { model.draft.logistics.effectiveAdults },
-                            set: model.setAdultCount
+                            set: { model.setAdultCount($0) }
                         ),
                         in: 1...8
                     )
@@ -75,7 +75,7 @@ struct TripConditionsView: View {
                         "房间：\(model.draft.logistics.effectiveRooms)间",
                         value: Binding(
                             get: { model.draft.logistics.effectiveRooms },
-                            set: model.setRoomCount
+                            set: { model.setRoomCount($0) }
                         ),
                         in: 1...4
                     )
@@ -83,13 +83,13 @@ struct TripConditionsView: View {
                         "老人：\(model.draft.logistics.effectiveSeniorTravelers)人",
                         value: Binding(
                             get: { model.draft.logistics.effectiveSeniorTravelers },
-                            set: model.setSeniorTravelerCount
+                            set: { model.setSeniorTravelerCount($0) }
                         ),
                         in: 0...max(model.draft.logistics.effectiveAdults, 1)
                     )
                     Picker("步行与无障碍偏好", selection: Binding(
                         get: { model.draft.logistics.mobilityNeed ?? .none },
-                        set: model.setMobilityNeed
+                        set: { model.setMobilityNeed($0) }
                     )) {
                         ForEach(MobilityNeed.allCases) { need in
                             Text(need.title).tag(need)
@@ -106,7 +106,7 @@ struct TripConditionsView: View {
                         "按具体日期查询",
                         isOn: Binding(
                             get: { model.draft.logistics.hasDates },
-                            set: model.setDatesEnabled
+                            set: { model.setDatesEnabled($0) }
                         )
                     )
 
@@ -114,7 +114,7 @@ struct TripConditionsView: View {
                        let endDate = model.draft.logistics.endDate {
                         DatePicker(
                             "抵达日",
-                            selection: Binding(get: { startDate }, set: model.updateStartDate),
+                            selection: Binding(get: { startDate }, set: { model.updateStartDate($0) }),
                             in: Calendar.current.startOfDay(for: .now)...,
                             displayedComponents: .date
                         )
@@ -127,7 +127,7 @@ struct TripConditionsView: View {
                         )
                         DatePicker(
                             "返程日",
-                            selection: Binding(get: { endDate }, set: model.updateEndDate),
+                            selection: Binding(get: { endDate }, set: { model.updateEndDate($0) }),
                             in: (Calendar.current.date(byAdding: .day, value: 1, to: startDate) ?? startDate)...(Calendar.current.date(byAdding: .day, value: 6, to: startDate) ?? endDate),
                             displayedComponents: .date
                         )

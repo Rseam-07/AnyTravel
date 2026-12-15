@@ -3,6 +3,21 @@ import XCTest
 
 @MainActor
 final class TourismPlanningTests: XCTestCase {
+    func testLocalRouteRefinementShortensDetoursAndProtectsTimeWindows() {
+        let stops = [0.0, 0.03, 0.01, 0.02].enumerated().map { index, offset in
+            place("景点\(index)", latitude: 31.3, longitude: 120.6 + offset, interest: .nature)
+        }
+        let planner = RoutePlanner()
+        XCTAssertEqual(planner.refineOrder(stops, on: nil).map(\.id),
+                       [stops[0], stops[2], stops[3], stops[1]].map(\.id))
+        var fixed = stops
+        fixed[1] = TravelPlace(id: stops[1].id, name: "预约馆", address: "", coordinate: stops[1].coordinate,
+                               interest: .culture, openingHoursToday: "08:00-10:00")
+        XCTAssertEqual(planner.refineOrder(fixed, on: nil)[1].id, stops[1].id)
+        fixed[1] = TravelPlace(id: stops[1].id, name: "午餐", address: "", coordinate: stops[1].coordinate, interest: .food)
+        XCTAssertEqual(planner.refineOrder(fixed, on: nil)[1].id, stops[1].id)
+    }
+
     func testRoutePlannerKeepsNearbyPlacesOnTheSameDay() {
         let westA = place("西片一", latitude: 31.300, longitude: 120.600, interest: .culture)
         let westB = place("西片二", latitude: 31.305, longitude: 120.606, interest: .gardens)
