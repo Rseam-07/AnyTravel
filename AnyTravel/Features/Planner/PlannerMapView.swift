@@ -23,13 +23,15 @@ struct PlannerMapView: View {
             }
 
             ForEach(model.visibleLegs) { leg in
-                MapPolyline(leg.route)
-                    .stroke(AnyTravelPalette.mapRouteHalo, lineWidth: 10)
-                MapPolyline(leg.route)
-                    .stroke(
-                        AnyTravelPalette.routeColor(for: leg.dayIndex),
-                        style: StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round)
-                    )
+                if let line = leg.route.polyline {
+                    MapPolyline(line)
+                        .stroke(AnyTravelPalette.mapRouteHalo, lineWidth: 10)
+                    MapPolyline(line)
+                        .stroke(
+                            AnyTravelPalette.routeColor(for: leg.dayIndex),
+                            style: StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round)
+                        )
+                }
             }
 
             ForEach(Array(model.currentStops.enumerated()), id: \.element.id) { index, stop in

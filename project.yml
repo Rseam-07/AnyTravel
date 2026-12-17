@@ -18,6 +18,9 @@ settings:
     CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
 packages:
+  Polyline:
+    url: https://github.com/raphaelmor/Polyline.git
+    exactVersion: 5.1.0
   libxlsxwriter:
     url: https://github.com/jmcnamara/libxlsxwriter.git
     exactVersion: 1.2.5
@@ -25,6 +28,7 @@ targets:
   AnyTravel:
     dependencies:
       - package: libxlsxwriter
+      - package: Polyline
     type: application
     platform: iOS
     configFiles:

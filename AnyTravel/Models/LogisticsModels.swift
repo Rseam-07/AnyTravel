@@ -15,6 +15,18 @@ struct TripLogistics: Codable, Equatable, Hashable, Sendable {
     var skipAccommodation = false
     var skipTransport = false
 
+    /// A date picker represents a calendar day in the device zone, not an instant
+    /// at the destination. Preserve its year/month/day before adding local hours.
+    func visitDay(_ dayIndex: Int, in zone: TimeZone, deviceZone: TimeZone = .current) -> Date? {
+        guard let startDate else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = deviceZone
+        let components = calendar.dateComponents([.year, .month, .day], from: startDate)
+        calendar.timeZone = zone
+        guard let start = calendar.date(from: components) else { return nil }
+        return calendar.date(byAdding: .day, value: dayIndex, to: start)
+    }
+
     var effectiveAdults: Int {
         min(max(adults ?? max(travelers - effectiveChildrenAges.count, 1), 1), 8)
     }
@@ -114,6 +126,8 @@ enum TravelProvider: String, CaseIterable, Codable, Hashable, Identifiable, Send
     case tongcheng
     case fliggy
     case tripCom
+    case tourMind
+    case routeAnyDay
     case skyscanner
     case rollingGo
     case railway12306
@@ -130,6 +144,8 @@ enum TravelProvider: String, CaseIterable, Codable, Hashable, Identifiable, Send
         case .tongcheng: "同程旅行"
         case .fliggy: "飞猪旅行"
         case .tripCom: "Trip.com"
+        case .tourMind: "TourMind"
+        case .routeAnyDay: "RouteAnyDay"
         case .skyscanner: "Skyscanner"
         case .rollingGo: "道旅 RollingGo"
         case .railway12306: "铁路12306"
@@ -542,12 +558,16 @@ enum LocalTransferMode: String, CaseIterable, Codable, Hashable, Identifiable, S
 
 enum LocalTransferRouteKind: String, Codable, Hashable, Sendable {
     case appleMaps
+    case mapETA
+    case openStreetMap
     case distanceEstimate
     case preview
 
     var title: String {
         switch self {
-        case .appleMaps: "地图路线"
+        case .appleMaps: "Apple Maps 路线"
+        case .mapETA: "Apple Maps 预计用时"
+        case .openStreetMap: "OpenStreetMap 道路路线"
         case .distanceEstimate: "距离估算"
         case .preview: "验收样例"
         }
@@ -728,13 +748,24 @@ struct ExpenseLine: Hashable, Identifiable, Sendable {
 }
 
 struct ScheduleItem: Hashable, Identifiable, Sendable {
+    enum ConflictKind: String, Codable, Hashable, Sendable {
+        case venueClosed
+        case beyondClosingHours
+        case missedDepartureCutoff
+        case lockedSlotDisplaced
+    }
+
     let id: String
     let timeText: String
     let title: String
     let detail: String
     let placeID: TravelPlace.ID?
+    var transferStartMinute: Int? = nil
+    var transferIndex: Int? = nil
     var visitStartMinute: Int? = nil
     var hasTimeConflict = false
+    var conflictKind: ConflictKind? = nil
+    var suggestedAdjustment: String? = nil
 }
 
 enum PlanMapFocus: String, CaseIterable, Identifiable {

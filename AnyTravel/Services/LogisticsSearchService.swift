@@ -27,17 +27,14 @@ struct LogisticsSearchService {
         itineraryDays: [ItineraryDay],
         draft: TripDraft
     ) async -> AccommodationDiscoveryResult {
-        let accessPoints = await discoverAccessPoints(around: destination, destinationName: draft.destination)
+        async let hubs = discoverAccessPoints(around: destination, destinationName: draft.destination)
         let itineraryCoordinates = itineraryDays.flatMap(\.stops).map(\.coordinate)
         let referenceCoordinates = itineraryCoordinates.isEmpty ? [destination.coordinate] : itineraryCoordinates
-        let destinationQueries = [
-            "\(draft.destination) 酒店",
-            "\(draft.destination) 精品酒店",
-            "\(draft.destination) 连锁酒店",
-            "\(draft.destination) 民宿 客栈",
-            "\(draft.destination) 公寓酒店",
-            "\(draft.destination) 青年旅舍"
-        ]
+        // Broad POI lookups are useful without dates. Once the user has dates,
+        // prioritize priced catalogs and minimize MapKit fan-out.
+        let destinationQueries = draft.logistics.hasDates
+            ? ["酒店"]
+            : ["酒店", "民宿", "青年旅舍"]
         var specs = destinationQueries.map {
             AccommodationSearchSpec(
                 query: $0,
@@ -46,7 +43,7 @@ struct LogisticsSearchService {
                 longitudeDelta: max(destination.region.span.longitudeDelta, 0.10)
             )
         }
-        for day in itineraryDays.prefix(4) where !day.stops.isEmpty {
+        for day in itineraryDays.prefix(draft.logistics.hasDates ? 1 : 3) where !day.stops.isEmpty {
             let coordinates = day.stops.map(\.coordinate)
             specs.append(
                 AccommodationSearchSpec(
@@ -88,6 +85,7 @@ struct LogisticsSearchService {
             }
         }
 
+        let accessPoints = await hubs
         let options = candidates
             .sorted { lhs, rhs in
                 let lhsMetro = Self.nearestDistance(from: lhs.0.coordinate, kind: .metro, in: accessPoints) ?? 8_000
@@ -144,7 +142,10 @@ struct LogisticsSearchService {
 
         for entry in locatedCatalog {
             guard let entryCoordinate = entry.coordinate,
-                  Self.distance(from: destination.coordinate, to: entryCoordinate) <= 60_000 else { continue }
+                  CLLocationCoordinate2DIsValid(entryCoordinate.clLocationCoordinate),
+                  Self.distance(from: destination.coordinate, to: entryCoordinate) <= 45_000,
+                  referenceCoordinates.contains(where: { Self.distance(from: $0, to: entryCoordinate) <= 30_000 })
+            else { continue }
             if let index = options.firstIndex(where: {
                 AccommodationIdentity.isSameProperty(
                     name: $0.name,
@@ -224,6 +225,7 @@ struct LogisticsSearchService {
         }
 
         options.sort { lhs, rhs in
+            if (lhs.bestPricedQuote == nil) != (rhs.bestPricedQuote == nil) { return lhs.bestPricedQuote != nil }
             let lhsMetro = lhs.accessDistances[.metro] ?? 8_000
             let rhsMetro = rhs.accessDistances[.metro] ?? 8_000
             return lhs.attractionDistanceMeters + lhsMetro * 0.22
@@ -232,17 +234,45 @@ struct LogisticsSearchService {
         return AccommodationDiscoveryResult(options: Array(options.prefix(60)), accessPoints: discovery.accessPoints)
     }
 
+    func addingMapResults(
+        _ map: AccommodationDiscoveryResult, to current: AccommodationDiscoveryResult
+    ) -> AccommodationDiscoveryResult {
+        var merged = current.options
+        for index in merged.indices {
+            let coordinate = merged[index].coordinate
+            for kind in [AccessPointKind.metro, .rail, .airport] {
+                guard let result = Self.nearestAccessPoint(from: coordinate, kind: kind, in: map.accessPoints) else { continue }
+                merged[index].accessDistances[kind] = result.distance
+                merged[index].nearestAccessPoints[kind] = result.point
+            }
+        }
+        for option in map.options where merged.count < 60 {
+            guard !merged.contains(where: {
+                AccommodationIdentity.isSameProperty(
+                    name: $0.name, coordinate: $0.coordinate, brand: $0.brand,
+                    and: option.name, coordinate: option.coordinate, brand: option.brand
+                )
+            }) else { continue }
+            merged.append(option)
+        }
+        return AccommodationDiscoveryResult(options: merged, accessPoints: map.accessPoints)
+    }
+
     private static func locatingCatalog(
         _ catalog: [AccommodationCatalogEntry],
         around destination: DestinationResolution
     ) async -> [AccommodationCatalogEntry] {
-        let missing = catalog.indices.filter { catalog[$0].coordinate == nil }.prefix(16)
+        if catalog.contains(where: { $0.coordinate != nil && $0.quotes.contains(where: \.isCurrentPrice) }) {
+            return catalog
+        }
+        let missing = catalog.indices.filter { catalog[$0].coordinate == nil }.prefix(3)
         guard !missing.isEmpty else { return catalog }
         var output = catalog
         // MapKit search objects are main-actor isolated under Swift 6. Keep this
         // bounded fallback on the main actor instead of moving them through a
         // task group; most provider listings already carry coordinates.
         for index in missing where output.indices.contains(index) {
+            if Task.isCancelled { return output }
             let entry = output[index]
             let request = MKLocalSearch.Request()
             request.naturalLanguageQuery = "\(destination.title) \(entry.name)"
@@ -347,7 +377,7 @@ struct LogisticsSearchService {
         destinationName: String
     ) async -> [AccessPoint] {
         let searches: [(AccessPointKind, String)] = [
-            (.rail, "\(destinationName) 火车站 高铁站"),
+            (.rail, "\(destinationName)站"),
             (.airport, "\(destinationName) 机场"),
             (.metro, "\(destinationName) 地铁站")
         ]
@@ -355,6 +385,7 @@ struct LogisticsSearchService {
         var seen = Set<String>()
 
         for (kind, query) in searches {
+            if Task.isCancelled { return [] }
             let request = MKLocalSearch.Request()
             request.naturalLanguageQuery = query
             request.region = destination.region
@@ -366,6 +397,13 @@ struct LogisticsSearchService {
                     continue
                 }
                 let coordinate = Coordinate(item.anyTravelCoordinate)
+                let rejected = ["酒店", "宾馆", "停车场", "餐厅", "售票", "出口", "入口", "广场", "便利店", "咖啡", "公寓"]
+                guard !rejected.contains(where: name.contains) else { continue }
+                let station = item.pointOfInterestCategory == .publicTransport
+                    || name.range(of: #"(站|駅|역|station|terminal)"#, options: [.regularExpression, .caseInsensitive]) != nil
+                let airport = item.pointOfInterestCategory == .airport
+                    || name.range(of: #"(机场|機場|空港|공항|airport)"#, options: [.regularExpression, .caseInsensitive]) != nil
+                guard kind == .airport ? airport : station else { continue }
                 let key = "\(kind.rawValue)|\(name)"
                 guard seen.insert(key).inserted else { continue }
                 guard Self.distance(from: destination.coordinate, to: coordinate) <= 90_000 else { continue }

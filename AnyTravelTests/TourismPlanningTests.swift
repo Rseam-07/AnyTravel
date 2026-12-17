@@ -320,6 +320,140 @@ final class TourismPlanningTests: XCTestCase {
         XCTAssertFalse(schedule.contains { $0.title == "离开游览区，前往返程枢纽" })
     }
 
+    func testDomesticClosureMissedTrainAndFamilySlowWalkDiagnostics() throws {
+        let shanghaiTZ = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = shanghaiTZ
+        let monday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 7, hour: 9)))
+        let tuesday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 8, hour: 9)))
+
+        // 1. Monday closure sample across Suzhou, Hangzhou, Shanghai, Beijing:
+        //    pinned Monday visit surfaces exact station conflict and actionable adjustment.
+        let teaMuseum = place("中国茶叶博物馆", latitude: 30.244, longitude: 120.123, interest: .culture)
+        let westLake = place("西湖", latitude: 30.250, longitude: 120.145, interest: .nature)
+        let hangzhouDay = ItineraryDay(index: 0, stops: [teaMuseum, westLake])
+        let mondaySchedule = ScheduleBuilder().build(
+            for: hangzhouDay,
+            pace: .relaxed,
+            accommodation: nil,
+            plannedDate: monday,
+            timeZone: shanghaiTZ
+        )
+        let closedItem = try XCTUnwrap(mondaySchedule.first { $0.placeID == teaMuseum.id })
+        XCTAssertTrue(closedItem.hasTimeConflict)
+        XCTAssertEqual(closedItem.conflictKind, .venueClosed)
+        XCTAssertTrue(closedItem.suggestedAdjustment?.contains("中国茶叶博物馆") == true)
+        XCTAssertTrue(closedItem.suggestedAdjustment?.contains("非闭馆日") == true)
+
+        let closedAssessment = TourismDayAssessmentService().assess(
+            day: hangzhouDay,
+            pace: .relaxed,
+            mode: .transit,
+            plannedDate: monday,
+            schedule: mondaySchedule,
+            timeZone: shanghaiTZ
+        )
+        XCTAssertTrue(closedAssessment.hasConflicts)
+        XCTAssertEqual(closedAssessment.conflicts.first?.stationTitle, "中国茶叶博物馆")
+        XCTAssertTrue(closedAssessment.title.contains("中国茶叶博物馆"))
+        XCTAssertTrue(closedAssessment.badges.contains("1处需预约"))
+
+        // 2. Family slow-walk + actual route leg time sample (Beijing: Forbidden City -> Badaling Great Wall):
+        //    young child + stroller + real 85-minute transit leg pushes Great Wall past 16:00 closing.
+        let palace = place("故宫博物院", latitude: 39.916, longitude: 116.397, interest: .gardens)
+        let greatWall = place("八达岭长城", latitude: 40.359, longitude: 116.020, interest: .gardens)
+        let beijingDay = ItineraryDay(index: 0, stops: [palace, greatWall])
+        let familyLogistics = TripLogistics(
+            travelers: 3,
+            adults: 2,
+            childrenAges: [4],
+            mobilityNeed: .stroller
+        )
+        let legMap = [ScheduleBuilder.LegKey(sourceID: palace.id, destinationID: greatWall.id): 85]
+        let familySchedule = ScheduleBuilder().build(
+            for: beijingDay,
+            pace: .relaxed,
+            accommodation: nil,
+            travelMode: .transit,
+            plannedDate: tuesday,
+            legTravelMinutes: legMap,
+            logistics: familyLogistics,
+            timeZone: shanghaiTZ
+        )
+        let transferItem = try XCTUnwrap(familySchedule.first { $0.title == "前往八达岭长城" })
+        XCTAssertTrue(transferItem.detail.contains("地图实测路网耗时"))
+        XCTAssertTrue(transferItem.detail.contains("慢行缓冲"))
+        let wallItem = try XCTUnwrap(familySchedule.first { $0.placeID == greatWall.id })
+        XCTAssertTrue(wallItem.hasTimeConflict)
+        XCTAssertEqual(wallItem.conflictKind, .beyondClosingHours)
+        XCTAssertTrue(wallItem.suggestedAdjustment?.contains("八达岭长城") == true)
+        XCTAssertTrue(wallItem.suggestedAdjustment?.contains("16:00") == true)
+
+        // 3. Missed last-train / cross-station return cutoff sample (Shanghai <-> Suzhou):
+        //    arriving at 苏州站 on Day 1 and departing from 苏州园区站 at 16:30 on Day 2 flags cross-station
+        //    buffer and names the offending final stop when schedule overruns cutoff.
+        let suiteName = "AnyTravel.TourismPlanningTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AnyTravel-TourismFeasibility-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: fileURL) }
+        let model = PlannerViewModel(
+            preferencesStore: PlannerPreferencesStore(defaults: defaults),
+            tripStore: TripStore(fileURL: fileURL)
+        )
+        model.phase = .ready
+        model.draft.destination = "苏州"
+        model.draft.logistics.origin = "上海"
+        model.draft.logistics.startDate = tuesday
+        let zhuozheng = place("拙政园", latitude: 31.326, longitude: 120.625, interest: .gardens)
+        let liuyuan = place("留园", latitude: 31.317, longitude: 120.590, interest: .gardens)
+        let hanshan = place("寒山寺", latitude: 31.312, longitude: 120.569, interest: .gardens)
+        model.itineraryDays = [
+            ItineraryDay(index: 0, stops: [zhuozheng]),
+            ItineraryDay(index: 1, stops: [liuyuan, hanshan])
+        ]
+        let outboundArrival = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 8, hour: 10, minute: 15)))
+        let returnDeparture = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 9, hour: 16, minute: 30)))
+        let suzhouStation = AccessPoint(name: "苏州站", coordinate: Coordinate(latitude: 31.330, longitude: 120.610), kind: .rail)
+        let sipStation = AccessPoint(name: "苏州园区站", coordinate: Coordinate(latitude: 31.340, longitude: 120.710), kind: .rail)
+        let outboundTrain = TransportOption(
+            mode: .train,
+            title: "G7008 · 上海站→苏州站",
+            originName: "上海站",
+            destinationName: "苏州站",
+            direction: .outbound,
+            arrivalTime: outboundArrival,
+            arrivalAccessPoint: suzhouStation
+        )
+        let returnTrain = TransportOption(
+            mode: .train,
+            title: "G7021 · 苏州园区站→上海虹桥",
+            originName: "苏州园区站",
+            destinationName: "上海虹桥",
+            direction: .returnTrip,
+            departureTime: returnDeparture,
+            arrivalAccessPoint: sipStation
+        )
+        model.transportOptions = [outboundTrain]
+        model.selectedTransportID = outboundTrain.id
+        model.returnTransportOptions = [returnTrain]
+        model.selectedReturnTransportID = returnTrain.id
+        model.selectedDayIndex = 1
+
+        let day2Schedule = model.currentSchedule
+        let departureBoundary = try XCTUnwrap(day2Schedule.first { $0.conflictKind == .missedDepartureCutoff })
+        XCTAssertTrue(departureBoundary.hasTimeConflict)
+        XCTAssertTrue(departureBoundary.detail.contains("苏州站"))
+        XCTAssertTrue(departureBoundary.detail.contains("苏州园区站"))
+        XCTAssertTrue(departureBoundary.suggestedAdjustment?.contains("寒山寺") == true)
+
+        let day2Assessment = try XCTUnwrap(model.currentDayTourismAssessment)
+        XCTAssertTrue(day2Assessment.hasConflicts)
+        XCTAssertEqual(day2Assessment.conflicts.first?.stationTitle, "寒山寺")
+        XCTAssertTrue(day2Assessment.detail.contains("寒山寺"))
+    }
+
     private func place(
         _ name: String,
         latitude: Double,

@@ -263,6 +263,10 @@ struct FliggyFlightDirectClient {
         ]
     }
 
+    static func exactCityCode(_ city: String) -> String? {
+        airportCodes.first { $0.alias == normalizedCity(city) }?.code
+    }
+
     private static func airportCode(
         for city: String,
         accessPoints: [AccessPoint],

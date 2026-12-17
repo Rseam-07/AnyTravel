@@ -47,6 +47,7 @@ final class PlannerViewModel {
         var draft: TripDraft
         var phase: PlannerPhase
         var stopIDsByDay: [[TravelPlace.ID]]
+        var bookings: [BookingConfirmation]
         var planLocks: PlanLockState
         var manuallySelectedAccommodationID: AccommodationOption.ID?
         var accommodationSort: AccommodationSort
@@ -56,14 +57,18 @@ final class PlannerViewModel {
         var accommodationOfficialSiteOnly: Bool
     }
 
-    private enum TransportQuoteSource: Equatable {
+    @ObservationIgnored private var manuallySelectedTransport: [TransportDirection: UUID] = [:]
+
+    private enum TransportQuoteSource: Int, CaseIterable, Sendable {
         case backend
         case railway
         case fliggy
         case qunar
+        case tourMind
+        case routeAnyDay
     }
 
-    private struct TransportQuoteOutcome {
+    private struct TransportQuoteOutcome: Sendable {
         var source: TransportQuoteSource
         var result: PricingEnrichmentResult<[TransportOption]>?
         var issue: PricingProviderIssue?
@@ -128,7 +133,7 @@ final class PlannerViewModel {
     var returnTransferOptions: [LocalTransferOption] = []
     var selectedReturnTransferID: LocalTransferOption.ID?
     var focusedTransportDirection: TransportDirection = .outbound
-    var transferRoutesByOptionID: [LocalTransferOption.ID: MKRoute] = [:]
+    var transferRoutesByOptionID: [LocalTransferOption.ID: MKPolyline] = [:]
     var isTransferLoading = false
     var transferStatusMessage: String?
     var isExportingPlan = false
@@ -138,6 +143,7 @@ final class PlannerViewModel {
     var paceFeedbackTrigger = 0
     var paceStatusMessage: String?
     var isAssistantResponding = false
+    @ObservationIgnored private var activeRequestID: UUID?
     var assistantReply: String?
     var assistantFeedbackTrigger = 0
     var isLogisticsLoading = false
@@ -171,6 +177,7 @@ final class PlannerViewModel {
     @ObservationIgnored private let accorOfficialDirectClient: AccorOfficialDirectClient
     @ObservationIgnored private let hiltonOfficialDirectClient: HiltonOfficialDirectClient
     @ObservationIgnored private let railway12306DirectClient: Railway12306DirectClient
+    @ObservationIgnored private let liveFlightSearch: LiveFlightSearch
     @ObservationIgnored private let fliggyFlightDirectClient: FliggyFlightDirectClient
     @ObservationIgnored private let qunarFlightDirectClient: QunarFlightDirectClient
     @ObservationIgnored private let preferencesStore: PlannerPreferencesStore
@@ -188,6 +195,8 @@ final class PlannerViewModel {
     @ObservationIgnored private var itineraryRedoStack: [ItineraryEditSnapshot] = []
     @ObservationIgnored private var reconfigurationUndoSnapshot: ReconfigurationSnapshot?
     @ObservationIgnored private var didBootstrap = false
+    @ObservationIgnored private var requestedPlaceNames: [String] = []
+    @ObservationIgnored private var planningRequestID = UUID()
     @ObservationIgnored private var plannedAttractionPlaces: [TravelPlace] = []
     @ObservationIgnored private var pendingPlanNoticeMessage: String?
     @ObservationIgnored private var manuallySelectedAccommodationID: AccommodationOption.ID?
@@ -210,6 +219,7 @@ final class PlannerViewModel {
         accorOfficialDirectClient: AccorOfficialDirectClient = AccorOfficialDirectClient(),
         hiltonOfficialDirectClient: HiltonOfficialDirectClient = HiltonOfficialDirectClient(),
         railway12306DirectClient: Railway12306DirectClient = Railway12306DirectClient(),
+        liveFlightSearch: LiveFlightSearch = LiveFlightSearch(),
         fliggyFlightDirectClient: FliggyFlightDirectClient = FliggyFlightDirectClient(),
         qunarFlightDirectClient: QunarFlightDirectClient = QunarFlightDirectClient(),
         preferencesStore: PlannerPreferencesStore = PlannerPreferencesStore(),
@@ -232,6 +242,7 @@ final class PlannerViewModel {
         self.accorOfficialDirectClient = accorOfficialDirectClient
         self.hiltonOfficialDirectClient = hiltonOfficialDirectClient
         self.railway12306DirectClient = railway12306DirectClient
+        self.liveFlightSearch = liveFlightSearch
         self.fliggyFlightDirectClient = fliggyFlightDirectClient
         self.qunarFlightDirectClient = qunarFlightDirectClient
         self.preferencesStore = preferencesStore
@@ -289,7 +300,7 @@ final class PlannerViewModel {
         returnTransferOptions.first { $0.id == selectedReturnTransferID }
     }
 
-    var visibleTransferRoute: MKRoute? {
+    var visibleTransferRoute: MKPolyline? {
         guard planMapFocus == .transport else { return nil }
         let selectedID = focusedTransportDirection == .outbound
             ? selectedOutboundTransferID
@@ -341,24 +352,72 @@ final class PlannerViewModel {
             failedSegmentsByDay: failedSegmentsByDay,
             pace: draft.pace,
             mode: draft.travelMode,
-            constraintsByDay: tourismConstraintsByDay
+            constraintsByDay: tourismConstraintsByDay,
+            logistics: draft.logistics
+        )
+    }
+
+    private var activeDestinationTimeZone: TimeZone {
+        destination?.timeZone ?? DomesticGuideKnowledgeStore.timeZone(for: draft.destination, country: nil)
+    }
+
+    private func plannedDate(for dayIndex: Int) -> Date? {
+        draft.logistics.visitDay(dayIndex, in: activeDestinationTimeZone)
+    }
+
+    private func legDeparture(from id: UUID, on day: ItineraryDay) -> Date? {
+        guard let date = plannedDate(for: day.index),
+              let index = day.stops.firstIndex(where: { $0.id == id }),
+              let start = buildSchedule(for: day).first(where: { $0.transferIndex == index })?.transferStartMinute else {
+            return nil
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = activeDestinationTimeZone
+        return calendar.date(byAdding: .minute, value: start, to: date)
+    }
+
+    private func legDescriptions(for dayIndex: Int) -> [ScheduleBuilder.LegKey: String] {
+        var result: [ScheduleBuilder.LegKey: String] = [:]
+        for leg in routesByDay[dayIndex] ?? [] {
+            let minutes = max(Int((leg.route.expectedTravelTime / 60).rounded(.up)), 1)
+            let key = ScheduleBuilder.LegKey(sourceID: leg.sourceID, destinationID: leg.destinationID)
+            result[key] = "\(leg.route.source.title)约\(minutes)分钟"
+        }
+        return result
+    }
+
+    private func legTravelMinutes(for dayIndex: Int) -> [ScheduleBuilder.LegKey: Int] {
+        guard let legs = routesByDay[dayIndex], !legs.isEmpty else { return [:] }
+        var map: [ScheduleBuilder.LegKey: Int] = [:]
+        for leg in legs {
+            let key = ScheduleBuilder.LegKey(sourceID: leg.sourceID, destinationID: leg.destinationID)
+            map[key] = max(Int((leg.route.expectedTravelTime / 60).rounded(.up)), 1)
+        }
+        return map
+    }
+
+    private func buildSchedule(
+        for day: ItineraryDay,
+        lockedVisitsOverride: [LockedVisit]? = nil
+    ) -> [ScheduleItem] {
+        scheduleBuilder.build(
+            for: day,
+            pace: draft.pace,
+            accommodation: selectedAccommodation,
+            travelMode: draft.travelMode,
+            constraints: tourismConstraints(for: day),
+            plannedDate: plannedDate(for: day.index),
+            lockedVisits: lockedVisitsOverride ?? planLocks.visits.filter { $0.dayIndex == day.index },
+            legTravelMinutes: legTravelMinutes(for: day.index),
+            legDescriptions: legDescriptions(for: day.index),
+            logistics: draft.logistics,
+            timeZone: activeDestinationTimeZone
         )
     }
 
     var currentSchedule: [ScheduleItem] {
         guard let currentDay else { return [] }
-        let plannedDate = draft.logistics.startDate.flatMap {
-            Calendar.current.date(byAdding: .day, value: currentDay.index, to: $0)
-        }
-        return scheduleBuilder.build(
-            for: currentDay,
-            pace: draft.pace,
-            accommodation: selectedAccommodation,
-            travelMode: draft.travelMode,
-            constraints: tourismConstraints(for: currentDay),
-            plannedDate: plannedDate,
-            lockedVisits: planLocks.visits.filter { $0.dayIndex == currentDay.index }
-        )
+        return buildSchedule(for: currentDay)
     }
 
     var currentDayTourismAssessment: TourismDayAssessment? {
@@ -368,7 +427,11 @@ final class PlannerViewModel {
             pace: draft.pace,
             mode: draft.travelMode,
             actualTravelMinutes: routeTravelMinutesByDay[currentDay.index],
-            constraints: tourismConstraints(for: currentDay)
+            constraints: tourismConstraints(for: currentDay),
+            plannedDate: plannedDate(for: currentDay.index),
+            schedule: currentSchedule,
+            logistics: draft.logistics,
+            timeZone: activeDestinationTimeZone
         )
     }
 
@@ -487,7 +550,11 @@ final class PlannerViewModel {
         } else {
             distance = "\(Int(meters.rounded()))米"
         }
-        return "约\(minutes)分钟 · \(distance) · \(draft.travelMode.title)"
+        let total = max(currentStops.count - 1, 0)
+        let partial = currentLegs.count < total ? "已查\(currentLegs.count)/\(total)段 · " : ""
+        let hasETA = currentLegs.contains { $0.route.source == .mapETA }
+        let summary = hasETA ? "公交预计用时" : draft.travelMode.title
+        return "\(partial)约\(minutes)分钟 · \(distance) · \(summary)"
     }
 
     var canContinueDestination: Bool {
@@ -782,6 +849,9 @@ final class PlannerViewModel {
     #endif
 
     func resolveDestination() async {
+        let requestID = UUID()
+        planningRequestID = requestID
+        let target = draft.destination
         routeTask?.cancel()
         revealTask?.cancel()
         noticeMessage = nil
@@ -791,8 +861,9 @@ final class PlannerViewModel {
         phase = .discovering
 
         do {
-            let resolution = try await searchService.resolveDestination(draft.destination)
-            guard phase == .discovering else { return }
+            let resolution = try await searchService.resolveDestination(target)
+            guard !Task.isCancelled, phase == .discovering, planningRequestID == requestID,
+                  draft.destination == target else { return }
             destination = resolution
             draft.destination = resolution.title
             plannedAttractionPlaces = []
@@ -804,6 +875,7 @@ final class PlannerViewModel {
         } catch is CancellationError {
             return
         } catch {
+            guard requestID == planningRequestID, phase == .discovering else { return }
             showFailure(error, recovery: .resolveDestination)
         }
     }
@@ -823,18 +895,20 @@ final class PlannerViewModel {
             await beginAttractionSelection()
             return
         }
+        let requestID = UUID()
+        planningRequestID = requestID
         attractionPickerPresented = true
         isAttractionDiscoveryLoading = true
         attractionSelectionMessage = nil
         do {
             let candidates = try await searchService.discoverAttractionCandidates(
-                around: destination,
-                draft: draft
+                around: destination, draft: draft, requested: requestedPlaceNames
             )
-            guard attractionPickerPresented else { return }
+            guard attractionPickerPresented, planningRequestID == requestID, !Task.isCancelled else { return }
             attractionCandidates = candidates
-            selectedAttractionIDs = selectedAttractionIDs.intersection(Set(candidates.map(\.id)))
+            selectedAttractionIDs = Set(candidates.filter { $0.planningPriority == .primary }.map(\.id))
         } catch {
+            guard planningRequestID == requestID else { return }
             attractionSelectionMessage = error.localizedDescription
         }
         isAttractionDiscoveryLoading = false
@@ -870,7 +944,7 @@ final class PlannerViewModel {
         plannedAttractionPlaces = selected
         attractionPickerPresented = false
         if automatic {
-            pendingPlanNoticeMessage = "已按在线热度、偏好与空间分布替你挑选 \(selected.count) 处停留。"
+            pendingPlanNoticeMessage = "已按在线地图结果、偏好与距离挑选 \(selected.count) 处停留。"
         } else if explicitIDs.count < targetCount {
             pendingPlanNoticeMessage = "你选的 \(explicitIDs.count) 处会作为主游览点；另补入 \(selected.count - explicitIDs.count) 处顺路停留。"
         } else if explicitIDs.count > targetCount {
@@ -889,6 +963,8 @@ final class PlannerViewModel {
             return
         }
 
+        let requestID = UUID()
+        planningRequestID = requestID
         let wasReplanningExistingTrip = phase == .ready && !itineraryDays.isEmpty
         let previousDays = itineraryDays
         let previousSelectedDayIndex = selectedDayIndex
@@ -913,23 +989,24 @@ final class PlannerViewModel {
         }
         clearLocalTransfers()
         focusedTransportDirection = .outbound
-        activityTitle = "正在拾起沿途值得停留的地方"
-        activityDetail = "依照目的地、偏好与距离慢慢筛选"
+        activityTitle = "正在搜索\(draft.destination)的地点"
+        activityDetail = "核对地图位置，按偏好与距离安排每天的行程"
         phase = .discovering
 
         do {
             let places = if plannedAttractionPlaces.isEmpty {
-                try await searchService.discoverPlaces(around: destination, draft: draft)
+                try await searchService.discoverPlaces(around: destination, draft: draft, requested: requestedPlaceNames)
             } else {
                 plannedAttractionPlaces
             }
-            guard phase == .discovering else { return }
-            activityTitle = "正在编排每天的脚步"
+            guard !Task.isCancelled, requestID == planningRequestID, phase == .discovering else { return }
+            activityTitle = "正在编排每天的行程"
             activityDetail = "正在衡量距离、停留、用餐、休息与夜游时段"
             let generatedDays = routePlanner.orderPlaces(
                 places,
                 from: destination.coordinate,
-                draft: draft
+                draft: draft,
+                timeZone: destination.timeZone
             )
             itineraryDays = wasReplanningExistingTrip
                 ? applyingPlanLocks(to: generatedDays, previousDays: previousDays)
@@ -946,16 +1023,32 @@ final class PlannerViewModel {
             }
 
             phase = .ready
-            noticeMessage = selectionNotice
+            let missing = requestedPlaceNames.filter { name in
+                !itineraryDays.flatMap(\.stops).contains { $0.name.localizedCaseInsensitiveContains(name) }
+            }
+            if !missing.isEmpty {
+                noticeMessage = "未能唯一定位\(missing.joined(separator: "、"))，可在编辑路线中搜索完整名称。"
+            } else if itineraryDays.count < draft.dayCount {
+                noticeMessage = "地图只返回了足够安排 \(itineraryDays.count) 天的地点，可重查或手动补充。"
+            } else {
+                noticeMessage = selectionNotice
+            }
             planReadyFeedbackTrigger += 1
             recoveryAction = nil
             fitCurrentDay(animated: true)
             refreshLogisticsInBackground()
-            await loadRoutesForSelectedDay()
+            routeTask = Task { [weak self] in await self?.loadRoutesForSelectedDay() }
         } catch is CancellationError {
             return
         } catch {
-            showFailure(error, recovery: .generatePlan)
+            guard requestID == planningRequestID, phase == .discovering else { return }
+            if let undoSnapshot {
+                restoreReconfigurationSnapshot(undoSnapshot)
+                noticeMessage = "新地点查询失败，已保留原行程。请重试。"
+                routeTask = Task { [weak self] in await self?.loadRoutesForSelectedDay() }
+            } else {
+                showFailure(error, recovery: .generatePlan)
+            }
         }
     }
 
@@ -1020,18 +1113,7 @@ final class PlannerViewModel {
         }
         guard let day = itineraryDays.first(where: { $0.index == dayIndex }),
               let orderIndex = day.stops.firstIndex(where: { $0.id == place.id }) else { return }
-        let plannedDate = draft.logistics.startDate.flatMap {
-            Calendar.current.date(byAdding: .day, value: day.index, to: $0)
-        }
-        let schedule = scheduleBuilder.build(
-            for: day,
-            pace: draft.pace,
-            accommodation: selectedAccommodation,
-            travelMode: draft.travelMode,
-            constraints: tourismConstraints(for: day),
-            plannedDate: plannedDate,
-            lockedVisits: planLocks.visits.filter { $0.dayIndex == day.index }
-        )
+        let schedule = buildSchedule(for: day)
         planLocks.visits.append(
             LockedVisit(
                 placeID: place.id,
@@ -1420,29 +1502,72 @@ final class PlannerViewModel {
         }
     }
 
+    // A locally understood command can supersede an in-flight network request.
+    // Only its owner may clear the spinner or apply a fallback after a failure.
+    private func beginRequest() -> UUID {
+        let id = UUID()
+        activeRequestID = id
+        isAssistantResponding = false
+        assistantReply = nil
+        return id
+    }
+
+    private func endRequest(_ id: UUID) {
+        guard activeRequestID == id else { return }
+        activeRequestID = nil
+        isAssistantResponding = false
+    }
+
+    private func canApplyReply(
+        _ id: UUID, baseline: AssistantEditBaseline, text: String,
+        field: ReferenceWritableKeyPath<PlannerViewModel, String>
+    ) -> Bool {
+        guard !Task.isCancelled, activeRequestID == id else { return false }
+        guard baseline == assistantEditBaseline else {
+            discardStaleAssistantReply(requestText: text, field: field)
+            return false
+        }
+        return true
+    }
+
+    private func clearSubmittedText(_ text: String, field: ReferenceWritableKeyPath<PlannerViewModel, String>) {
+        if self[keyPath: field].trimmingCharacters(in: .whitespacesAndNewlines) == text {
+            self[keyPath: field] = ""
+        }
+    }
+
     func submitTravelRequest() async {
         let requestText = travelRequestText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !requestText.isEmpty else { return }
-        assistantReply = nil
+        guard !requestText.isEmpty, !Task.isCancelled else { return }
+        let requestID = beginRequest()
+        defer { endRequest(requestID) }
+        let localIntent = intentParser.parse(requestText)
+        requestedPlaceNames = localIntent.requestedPlaces
+        if assistantSettings.mode == .managed, localIntent.destination != nil,
+           localIntent.dayCount != nil || localIntent.shouldGeneratePlan || !requestedPlaceNames.isEmpty,
+           requestText.range(of: #"儿童|岁|长辈|轮椅|婴儿|大人|老人|小孩|成人|带娃|无障碍|亲子"#, options: .regularExpression) == nil {
+            await applyInitialIntent(localIntent, rawText: requestText)
+            return
+        }
 
         if assistantSettings.isConfigured {
             isAssistantResponding = true
-            defer { isAssistantResponding = false }
+            let baseline = assistantEditBaseline
             do {
-                let baseline = assistantEditBaseline
                 let interpretation = try await assistantClient.interpret(
                     input: requestText,
                     context: assistantContext,
                     settings: assistantSettings
                 )
-                guard baseline == assistantEditBaseline else {
-                    discardStaleAssistantReply(requestText: requestText, field: \.travelRequestText)
-                    return
-                }
+                guard canApplyReply(requestID, baseline: baseline, text: requestText, field: \.travelRequestText) else { return }
                 assistantReply = interpretation.reply
                 assistantFeedbackTrigger += 1
-                if travelRequestText == requestText { travelRequestText = "" }
-                let localIntent = intentParser.parse(requestText)
+                clearSubmittedText(requestText, field: \.travelRequestText)
+                if interpretation.model == "local-intent-v1", localIntent.destination != nil {
+                    assistantReply = nil
+                    await applyInitialIntent(localIntent, rawText: requestText)
+                    return
+                }
                 let actions = supplementedAssistantActions(
                     interpretation.actions,
                     with: localIntent,
@@ -1455,12 +1580,12 @@ final class PlannerViewModel {
                 }
                 return
             } catch {
+                guard canApplyReply(requestID, baseline: baseline, text: requestText, field: \.travelRequestText) else { return }
                 let localIntent = intentParser.parse(requestText)
                 assistantReply = localIntent.isRecognized
                     ? "云端的回声暂时没有抵达，这句话已由本机继续读懂。"
                     : nil
                 if localIntent.isRecognized || Self.looksLikeDestination(requestText) {
-                    travelRequestText = ""
                     await applyInitialIntent(localIntent, rawText: requestText)
                     return
                 }
@@ -1494,6 +1619,7 @@ final class PlannerViewModel {
         append(.setLongDistanceMode, intent.longDistanceMode?.rawValue)
         append(.setDayCount, intent.dayCount.map(String.init))
         append(.setTravelers, intent.travelers.map(String.init))
+        append(.setRooms, intent.rooms.map(String.init))
         append(.setBudget, intent.budgetPerPerson.map(String.init))
         append(.setStartDate, intent.startDate.map { Self.assistantDayFormatter.string(from: $0) })
         append(.setEndDate, intent.endDate.map { Self.assistantDayFormatter.string(from: $0) })
@@ -1523,6 +1649,7 @@ final class PlannerViewModel {
         }
         if let dayCount = intent.dayCount { draft.dayCount = dayCount }
         if let travelers = intent.travelers { setTotalTravelerCount(travelers) }
+        if let rooms = intent.rooms { setRoomCount(rooms) }
         if let budget = intent.budgetPerPerson { draft.budgetPerPerson = min(max(budget, 1_000), 30_000) }
         if let maximum = intent.accommodationMaxPrice { accommodationMaxNightlyPrice = maximum }
         if let sort = intent.accommodationSort { accommodationSort = sort }
@@ -1541,9 +1668,9 @@ final class PlannerViewModel {
             noticeMessage = "我听见了旅途偏好，还需要一个能在地图上落下的目的地。"
             return
         }
-        travelRequestText = ""
+        clearSubmittedText(rawText, field: \.travelRequestText)
         await resolveDestination()
-        if intent.shouldGeneratePlan, phase == .preferences {
+        if (intent.shouldGeneratePlan || intent.dayCount != nil || !intent.requestedPlaces.isEmpty), phase == .preferences {
             await generatePlan()
         } else if let assistantReply {
             noticeMessage = assistantReply
@@ -1586,17 +1713,7 @@ final class PlannerViewModel {
         }
         func schedule(_ day: ItineraryDay, extraLocks: [LockedVisit] = []) -> [ScheduleItem] {
             let locks = planLocks.visits.filter { $0.dayIndex == day.index && $0.placeID != place.id } + extraLocks
-            return scheduleBuilder.build(
-                for: day,
-                pace: draft.pace,
-                accommodation: selectedAccommodation,
-                travelMode: draft.travelMode,
-                constraints: tourismConstraints(for: day),
-                plannedDate: draft.logistics.startDate.flatMap {
-                    Calendar.current.date(byAdding: .day, value: day.index, to: $0)
-                },
-                lockedVisits: locks
-            )
+            return buildSchedule(for: day, lockedVisitsOverride: locks)
         }
         var baseTarget = target
         if isSameDay {
@@ -1620,6 +1737,7 @@ final class PlannerViewModel {
 
         let originalItems = isSameDay ? schedule(source) : (schedule(source) + schedule(target))
         var chosen: (index: Int, visit: ScheduleItem, pinLock: LockedVisit?)?
+        var firstConflictHint: String?
 
         for candidateIndex in candidateIndices {
             var afterTarget = baseTarget
@@ -1631,7 +1749,12 @@ final class PlannerViewModel {
                     placeName: place.name,
                     dayIndex: edit.to,
                     orderIndex: candidateIndex,
-                    timeText: scheduleBuilder.fixedTimeRangeText(for: place, startMinute: minute, pace: draft.pace)
+                    timeText: scheduleBuilder.fixedTimeRangeText(
+                        for: place,
+                        startMinute: minute,
+                        pace: draft.pace,
+                        logistics: draft.logistics
+                    )
                 )
             } else {
                 pinLock = nil
@@ -1641,6 +1764,9 @@ final class PlannerViewModel {
             let preserved = originalItems.allSatisfy { old in
                 guard let id = old.placeID, protected.contains(id) else { return true }
                 return updated.contains { $0.placeID == id && $0.timeText == old.timeText }
+            }
+            if let conflict = updated.first(where: \.hasTimeConflict), firstConflictHint == nil {
+                firstConflictHint = conflict.suggestedAdjustment ?? "\(conflict.title)时段冲突"
             }
             guard preserved,
                   let visit = updatedTarget.first(where: { $0.placeID == place.id }),
@@ -1660,7 +1786,11 @@ final class PlannerViewModel {
         }
 
         guard let chosen else {
-            noticeMessage = "移动后与可用时间冲突，已保留原行程和房价上限。"
+            if let firstConflictHint {
+                noticeMessage = "无法完成调整：\(firstConflictHint) 已保留原行程和房价上限。"
+            } else {
+                noticeMessage = "移动后与可用时间或锁定站冲突，已保留原行程和房价上限。"
+            }
             return
         }
 
@@ -1695,7 +1825,7 @@ final class PlannerViewModel {
         refreshLogisticsInBackground()
     }
 
-    private func applyPlaceReplacement(_ input: String) async {
+    private func applyPlaceReplacement(_ input: String, requestID: UUID) async {
         let unchanged = "行程没有改动。请确认要替换的站点名和目标地点，例如“把第二天的北海公园换成景山公园”。"
         guard let edit = intentParser.placeReplacement(input) else {
             noticeMessage = unchanged
@@ -1751,20 +1881,16 @@ final class PlannerViewModel {
                     )
                 )
             }
-        var pool: [TravelPlace] = []
-        if !draft.destination.isEmpty {
-            pool.append(contentsOf: DomesticGuideKnowledgeStore.shared.places(for: draft.destination))
-        }
-        pool.append(contentsOf: plannedAttractionPlaces)
-        var candidates = routePlanner.deduplicatedPlaces(pool).filter {
-            $0.name.localizedCaseInsensitiveContains(edit.newName)
-        }
-        if candidates.isEmpty, let resolution {
+        var candidates: [TravelPlace] = []
+        if let resolution {
+            isAssistantResponding = true
+            let baseline = assistantEditBaseline
             let searched = (try? await searchService.searchPlaces(
                 matching: edit.newName,
                 around: resolution,
                 interest: oldStop.interest
             )) ?? []
+            guard canApplyReply(requestID, baseline: baseline, text: input, field: \.adjustmentText) else { return }
             candidates = routePlanner.deduplicatedPlaces(searched).filter {
                 $0.name.localizedCaseInsensitiveContains(edit.newName)
             }
@@ -1798,21 +1924,8 @@ final class PlannerViewModel {
         var updatedDay = originalDay
         updatedDay.stops[stopPosition] = replacement
 
-        func schedule(_ day: ItineraryDay) -> [ScheduleItem] {
-            scheduleBuilder.build(
-                for: day,
-                pace: draft.pace,
-                accommodation: selectedAccommodation,
-                travelMode: draft.travelMode,
-                constraints: tourismConstraints(for: day),
-                plannedDate: draft.logistics.startDate.flatMap {
-                    Calendar.current.date(byAdding: .day, value: day.index, to: $0)
-                },
-                lockedVisits: planLocks.visits.filter { $0.dayIndex == day.index }
-            )
-        }
-        let beforeItems = schedule(originalDay)
-        let afterItems = schedule(updatedDay)
+        let beforeItems = buildSchedule(for: originalDay)
+        let afterItems = buildSchedule(for: updatedDay)
         let preserved = beforeItems.allSatisfy { old in
             guard let id = old.placeID, protected.contains(id) else { return true }
             return afterItems.contains { $0.placeID == id && $0.timeText == old.timeText }
@@ -1820,7 +1933,12 @@ final class PlannerViewModel {
         guard preserved,
               let visit = afterItems.first(where: { $0.placeID == replacement.id }),
               !afterItems.contains(where: \.hasTimeConflict) else {
-            noticeMessage = "替换后与开放或锁定时段冲突，已保留原行程和房价上限。"
+            if let conflict = afterItems.first(where: \.hasTimeConflict),
+               let hint = conflict.suggestedAdjustment {
+                noticeMessage = "无法完成替换：\(hint) 已保留原行程和房价上限。"
+            } else {
+                noticeMessage = "替换后与开放或锁定时段冲突，已保留原行程和房价上限。"
+            }
             return
         }
 
@@ -1838,7 +1956,7 @@ final class PlannerViewModel {
             + (edit.nightlyCap.map { "已按每晚不超过¥\($0)筛选住宿，未更改已选酒店。" } ?? "")
         rememberReconfiguration(snapshot, previousDraft: snapshot.draft, fallbackSummary: note)
         assistantReply = note
-        adjustmentText = ""
+        clearSubmittedText(input, field: \.adjustmentText)
         refreshLogisticsInBackground()
     }
 
@@ -1863,8 +1981,20 @@ final class PlannerViewModel {
 
     func applyAdjustment() async {
         let requestText = adjustmentText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !requestText.isEmpty else { return }
-        assistantReply = nil
+        guard !requestText.isEmpty, !Task.isCancelled else { return }
+        let requestID = beginRequest()
+        defer { endRequest(requestID) }
+        if ["刷新票价", "刷新报价", "重新核价", "刷新价格", "重新查价", "更新价格", "查实时价格"].contains(requestText) {
+            adjustmentText = ""
+            refreshLogisticsInBackground()
+            noticeMessage = "正在按当前日期和人数重新查询价格。"
+            return
+        }
+        if ["重新查路线", "刷新路线", "重新计算路线", "重查路线"].contains(requestText) {
+            adjustmentText = ""
+            retryCurrentDayRoute()
+            return
+        }
         if let name = intentParser.parse(requestText).excludedPlaceTerm {
             applyPlaceRemoval(name)
             return
@@ -1874,28 +2004,51 @@ final class PlannerViewModel {
             return
         }
         if intentParser.isPlaceReplacement(requestText) {
-            await applyPlaceReplacement(requestText)
+            await applyPlaceReplacement(requestText, requestID: requestID)
+            return
+        }
+        if let addition = intentParser.addition(requestText), let destination {
+            let target = addition.day ?? selectedDayIndex
+            guard itineraryDays.contains(where: { $0.index == target }) else {
+                noticeMessage = "行程中没有第 \(target + 1) 天，请先调整出行天数。"
+                return
+            }
+            let baseline = assistantEditBaseline
+            isAssistantResponding = true
+            let found = (try? await searchService.searchPlaces(
+                matching: addition.name, around: destination, interest: .culture
+            )) ?? []
+            guard canApplyReply(requestID, baseline: baseline, text: requestText, field: \.adjustmentText) else { return }
+            let matches = routePlanner.deduplicatedPlaces(found).filter { $0.name.localizedCaseInsensitiveContains(addition.name) }
+            let exact = matches.filter { $0.name == addition.name }
+            guard var place = exact.count == 1 ? exact.first : (matches.count == 1 ? matches.first : nil) else {
+                let names = matches.prefix(3).map(\.name).joined(separator: "、")
+                noticeMessage = names.isEmpty ? "未查到“\(addition.name)”，请补充完整地名。"
+                    : "查到多个地点（\(names)），请说出完整名称。"
+                return
+            }
+            place.planningPriority = .primary
+            if addPlace(place, to: target) {
+                clearSubmittedText(requestText, field: \.adjustmentText)
+                refreshLogisticsInBackground()
+            }
             return
         }
 
         if assistantSettings.isConfigured {
             isAssistantResponding = true
-            defer { isAssistantResponding = false }
+            let baseline = assistantEditBaseline
             do {
-                let baseline = assistantEditBaseline
                 let interpretation = try await assistantClient.interpret(
                     input: requestText,
                     context: assistantContext,
                     settings: assistantSettings
                 )
-                guard baseline == assistantEditBaseline else {
-                    discardStaleAssistantReply(requestText: requestText, field: \.adjustmentText)
-                    return
-                }
+                guard canApplyReply(requestID, baseline: baseline, text: requestText, field: \.adjustmentText) else { return }
                 assistantReply = interpretation.reply
                 assistantFeedbackTrigger += 1
-                if adjustmentText == requestText { adjustmentText = "" }
-                if interpretation.actions.isEmpty {
+                clearSubmittedText(requestText, field: \.adjustmentText)
+                if interpretation.actions.isEmpty || interpretation.model == "local-intent-v1" && intentParser.parse(requestText).isRecognized {
                     let localIntent = intentParser.parse(requestText)
                     if localIntent.isRecognized {
                         await applyDeterministicAdjustment(requestText)
@@ -1907,6 +2060,7 @@ final class PlannerViewModel {
                 }
                 return
             } catch {
+                guard canApplyReply(requestID, baseline: baseline, text: requestText, field: \.adjustmentText) else { return }
                 let localIntent = intentParser.parse(requestText)
                 assistantReply = "云端的回声暂时没有抵达。\(localIntent.isRecognized ? "这一步已由本机继续完成。" : "你仍可在设置里检查服务。")"
                 if localIntent.isRecognized {
@@ -1935,6 +2089,7 @@ final class PlannerViewModel {
             && intent.longDistanceMode == nil
             && intent.dayCount == nil
             && intent.travelers == nil
+            && intent.rooms == nil
             && intent.budgetPerPerson == nil
             && intent.startDate == nil
             && intent.endDate == nil
@@ -1947,7 +2102,7 @@ final class PlannerViewModel {
         if phase == .ready, onlyRequestsRelaxedPace {
             let snapshot = currentReconfigurationSnapshot()
             let previousDraft = draft
-            adjustmentText = ""
+            clearSubmittedText(requestText, field: \.adjustmentText)
             relaxCurrentPlan()
             rememberReconfiguration(
                 snapshot,
@@ -1967,8 +2122,9 @@ final class PlannerViewModel {
         if let destination = intent.destination, destination != draft.destination {
             draft.destination = destination
             self.destination = nil
+            requestedPlaceNames = intent.requestedPlaces
             clearPlanContentForNewDestination()
-            adjustmentText = ""
+            clearSubmittedText(requestText, field: \.adjustmentText)
             await resolveDestination()
             if (wasReady || intent.shouldGeneratePlan), phase == .preferences { await generatePlan() }
             rememberReconfiguration(
@@ -1986,17 +2142,18 @@ final class PlannerViewModel {
             draft.pace = pace
             planNeedsRegeneration = true
         }
-        if let travelMode = intent.travelMode {
-            draft.travelMode = travelMode
-            planNeedsRegeneration = true
-        }
+        if let travelMode = intent.travelMode { draft.travelMode = travelMode }
         if let longDistanceMode = intent.longDistanceMode {
             draft.logistics.preferredLongDistanceMode = longDistanceMode
             logisticsNeedRefresh = true
         }
-        if let dayCount = intent.dayCount {
+        if let dayCount = intent.dayCount, dayCount != draft.dayCount {
             adjustDayCount(by: dayCount - draft.dayCount)
-            planNeedsRegeneration = true
+            logisticsNeedRefresh = true
+        }
+        if let rooms = intent.rooms {
+            setRoomCount(rooms)
+            logisticsNeedRefresh = true
         }
         if let travelers = intent.travelers {
             setTotalTravelerCount(travelers)
@@ -2026,7 +2183,7 @@ final class PlannerViewModel {
         }
 
         invalidateTicketsIfDatesChanged(from: previousDraft)
-        adjustmentText = ""
+        clearSubmittedText(requestText, field: \.adjustmentText)
         if intent.shouldGeneratePlan || (planNeedsRegeneration && phase == .ready) {
             await generatePlan()
             if let reconfigurationSnapshot {
@@ -2042,6 +2199,11 @@ final class PlannerViewModel {
                 canUndoReconfiguration = true
                 let impacts = conditionChangeImpacts(from: previousDraft)
                 lastConditionChangeSummary = impacts.isEmpty ? "已按这句话更新选择条件" : impacts.joined(separator: "；")
+            }
+            if previousDraft.dayCount != draft.dayCount { reflowItineraryForCurrentDayCount() }
+            if phase == .ready && (previousDraft.travelMode != draft.travelMode
+                || previousDraft.dayCount != draft.dayCount || previousDraft.logistics.startDate != draft.logistics.startDate) {
+                recalculateRoutes()
             }
             if logisticsNeedRefresh, phase == .ready { refreshLogisticsInBackground() }
             if filtersChanged, phase == .ready {
@@ -2214,7 +2376,7 @@ final class PlannerViewModel {
             relaxCurrentPlan()
         }
 
-        if routesNeedRefresh, phase == .ready {
+        if routesNeedRefresh || previousDraft.logistics.startDate != draft.logistics.startDate, phase == .ready {
             routeTask?.cancel()
             revealTask?.cancel()
             routesByDay = [:]
@@ -2222,7 +2384,7 @@ final class PlannerViewModel {
             visibleLegCount = 0
             selectedPlaceID = nil
             fitCurrentDay(animated: true)
-            await loadRoutesForSelectedDay()
+            routeTask = Task { [weak self] in await self?.loadRoutesForSelectedDay() }
         }
         if logisticsNeedRefresh, !requestedRelaxation {
             refreshLogisticsInBackground()
@@ -2270,6 +2432,7 @@ final class PlannerViewModel {
             draft: draft,
             phase: phase,
             stopIDsByDay: itineraryDays.map { $0.stops.map(\.id) },
+            bookings: bookingConfirmations,
             planLocks: planLocks,
             manuallySelectedAccommodationID: manuallySelectedAccommodationID,
             accommodationSort: accommodationSort,
@@ -2290,7 +2453,7 @@ final class PlannerViewModel {
             self[keyPath: field] = requestText
         }
         assistantReply = nil
-        noticeMessage = "等待回复时行程已有改动，这条回复没有套用，以免覆盖你的修改。原话已放回输入框，可再次发送。"
+        noticeMessage = "等待回复时行程已有改动，这条回复没有套用。请核对输入框里的内容后再发送。"
     }
 
     private var assistantContext: TravelAssistantContext {
@@ -2337,7 +2500,8 @@ final class PlannerViewModel {
             failedSegmentsByDay: failedSegmentsByDay,
             pace: draft.pace,
             mode: draft.travelMode,
-            constraintsByDay: tourismConstraintsByDay
+            constraintsByDay: tourismConstraintsByDay,
+            logistics: draft.logistics
         )
         let didChange = draft.pace != .relaxed || result.days != itineraryDays
         guard didChange else {
@@ -2354,7 +2518,8 @@ final class PlannerViewModel {
             let generatedDays = routePlanner.orderPlaces(
                 relaxedStops,
                 from: planningCenter,
-                draft: draft
+                draft: draft,
+                timeZone: activeDestinationTimeZone
             )
             itineraryDays = applyingPlanLocks(to: generatedDays, previousDays: previousDays)
         } else {
@@ -2472,6 +2637,7 @@ final class PlannerViewModel {
     }
 
     func loadSavedTrip(_ trip: SavedTrip) {
+        if let activeRequestID { endRequest(activeRequestID) }
         ticketTask?.cancel()
         routeTask?.cancel()
         revealTask?.cancel()
@@ -2529,7 +2695,8 @@ final class PlannerViewModel {
             region: MKCoordinateRegion(
                 center: trip.destinationCenter.clLocationCoordinate,
                 span: MKCoordinateSpan(latitudeDelta: 0.24, longitudeDelta: 0.24)
-            )
+            ),
+            timeZone: DomesticGuideKnowledgeStore.timeZone(for: draft.destination, country: nil)
         )
         phase = .ready
         quoteRefreshState = .stale("正在复核旅册里留下的价格与班次。")
@@ -2546,24 +2713,14 @@ final class PlannerViewModel {
 
     private func currentExportPayload() -> PlanExportPayload {
         let exportDays = itineraryDays.map { day in
-            let date = draft.logistics.startDate.flatMap {
-                Calendar.current.date(byAdding: .day, value: day.index, to: $0)
-            }
-            let segments = (routesByDay[day.index] ?? []).map {
-                Self.coordinates(from: $0.route.polyline)
+            let date = plannedDate(for: day.index)
+            let segments = (routesByDay[day.index] ?? []).compactMap { leg in
+                leg.route.polyline.map(Self.coordinates(from:))
             }
             return PlanExportDay(
                 itinerary: day,
                 date: date,
-                schedule: scheduleBuilder.build(
-                    for: day,
-                    pace: draft.pace,
-                    accommodation: selectedAccommodation,
-                    travelMode: draft.travelMode,
-                    constraints: tourismConstraints(for: day),
-                    plannedDate: date,
-                    lockedVisits: planLocks.visits.filter { $0.dayIndex == day.index }
-                ),
+                schedule: buildSchedule(for: day),
                 routeSegments: segments
             )
         }
@@ -2610,6 +2767,7 @@ final class PlannerViewModel {
     }
 
     func returnToEditing() {
+        if let activeRequestID { endRequest(activeRequestID) }
         ticketTask?.cancel()
         routeTask?.cancel()
         revealTask?.cancel()
@@ -2618,6 +2776,16 @@ final class PlannerViewModel {
         errorMessage = nil
         noticeMessage = nil
         phase = destination == nil ? .destination : .preferences
+    }
+
+    func recalculateRoutes(mode: TravelMode? = nil) {
+        if let mode { draft.travelMode = mode }
+        routeTask?.cancel()
+        revealTask?.cancel()
+        routesByDay = [:]
+        failedSegmentsByDay = [:]
+        visibleLegCount = 0
+        routeTask = Task { [weak self] in await self?.loadRoutesForSelectedDay() }
     }
 
     func retryCurrentDayRoute() {
@@ -3164,6 +3332,7 @@ final class PlannerViewModel {
             return
         }
         focusedTransportDirection = option.journeyDirection
+        manuallySelectedTransport[option.journeyDirection] = option.id
         if option.journeyDirection == .returnTrip {
             selectedReturnTransportID = option.id
             if planLocks.returnTransportID != nil { planLocks.returnTransportID = option.id }
@@ -3250,7 +3419,7 @@ final class PlannerViewModel {
         focusedTransportDirection = direction
         let transfer = direction == .outbound ? selectedOutboundTransfer : selectedReturnTransfer
         if let route = transfer.flatMap({ transferRoutesByOptionID[$0.id] }) {
-            setCamera(.rect(padded(route.polyline.boundingMapRect)), animated: true)
+            setCamera(.rect(padded(route.boundingMapRect)), animated: true)
             return
         }
         let transport = direction == .outbound ? selectedTransport : selectedReturnTransport
@@ -3267,7 +3436,7 @@ final class PlannerViewModel {
             selectedReturnTransferID = option.id
         }
         if let route = transferRoutesByOptionID[option.id] {
-            setCamera(.rect(padded(route.polyline.boundingMapRect)), animated: true)
+            setCamera(.rect(padded(route.boundingMapRect)), animated: true)
         } else {
             let transport = option.direction == .outbound ? selectedTransport : selectedReturnTransport
             fitCoordinates(
@@ -3442,83 +3611,58 @@ final class PlannerViewModel {
     }
 
     private func refreshTransportQuotes() async throws -> PricingEnrichmentResult<[TransportOption]> {
-        let fixedOutboundID = fixedTransportID(for: .outbound) ?? selectedTransportID
-        let fixedReturnID = fixedTransportID(for: .returnTrip) ?? selectedReturnTransportID
-        let fixedOutboundOption = fixedOutboundID.flatMap { id in
-            transportOptions.first(where: { $0.id == id })
-        }
-        let fixedReturnOption = fixedReturnID.flatMap { id in
-            returnTransportOptions.first(where: { $0.id == id })
-        }
-        let previousOutboundTitle = selectedTransport?.title
-        let previousReturnTitle = selectedReturnTransport?.title
-        let previousOutboundMode = selectedTransport?.mode
-        let previousReturnMode = selectedReturnTransport?.mode
         let currentOptions = transportOptions + returnTransportOptions
         let origin = draft.logistics.origin
         let destinationName = draft.destination
         let logistics = draft.logistics
         let currentAccessPoints = accessPoints
         let accommodation = selectedAccommodation
-        async let backendOutcome = transportQuoteOutcome(
-            source: .backend,
-            enabled: pricingBackendClient.isConfigured,
-            currentOptions: currentOptions,
-            origin: origin,
-            destination: destinationName,
-            logistics: logistics,
-            accessPoints: currentAccessPoints,
-            accommodation: accommodation
-        )
-        async let railwayOutcome = transportQuoteOutcome(
-            source: .railway,
-            enabled: true,
-            currentOptions: currentOptions,
-            origin: origin,
-            destination: destinationName,
-            logistics: logistics,
-            accessPoints: currentAccessPoints,
-            accommodation: accommodation
-        )
-        async let fliggyOutcome = transportQuoteOutcome(
-            source: .fliggy,
-            enabled: true,
-            currentOptions: currentOptions,
-            origin: origin,
-            destination: destinationName,
-            logistics: logistics,
-            accessPoints: currentAccessPoints,
-            accommodation: accommodation
-        )
-        async let qunarOutcome = transportQuoteOutcome(
-            source: .qunar,
-            enabled: true,
-            currentOptions: currentOptions,
-            origin: origin,
-            destination: destinationName,
-            logistics: logistics,
-            accessPoints: currentAccessPoints,
-            accommodation: accommodation
-        )
-        let outcomes = await [backendOutcome, railwayOutcome, fliggyOutcome, qunarOutcome]
-        guard !Task.isCancelled else { throw CancellationError() }
+        let backendEnabled = pricingBackendClient.isConfigured
+        let preferred = logistics.preferredLongDistanceMode ?? selectedTransport?.mode
 
+        return try await withThrowingTaskGroup(of: TransportQuoteOutcome.self) { group in
+            for source in TransportQuoteSource.allCases where source != .backend || backendEnabled {
+                group.addTask { [self] in
+                    await transportQuoteOutcome(
+                        source: source, currentOptions: currentOptions, origin: origin,
+                        destination: destinationName, logistics: logistics,
+                        accessPoints: currentAccessPoints, accommodation: accommodation
+                    )
+                }
+            }
+            // Replay in the same provider order on every arrival. A late aggregate
+            // response cannot wipe out direct fares or a selection made while waiting.
+            var responses: [TransportQuoteOutcome] = []
+            var result = mergedTransportQuotes([], options: currentOptions)
+            for try await response in group {
+                try Task.checkCancellation()
+                guard draft.destination == destinationName, draft.logistics == logistics else {
+                    throw CancellationError()
+                }
+                responses.append(response)
+                result = mergedTransportQuotes(responses, options: currentOptions)
+                if let count = response.result?.receivedCount, count > 0 {
+                    publishTransportQuotes(result.value, preferred: preferred)
+                }
+            }
+            return result
+        }
+    }
+
+    private func mergedTransportQuotes(
+        _ outcomes: [TransportQuoteOutcome], options: [TransportOption]
+    ) -> PricingEnrichmentResult<[TransportOption]> {
         var result = PricingEnrichmentResult(
-            value: currentOptions,
-            receivedCount: 0,
-            capturedAt: Date.now,
-            isCached: true,
-            issues: []
+            value: options, receivedCount: 0, capturedAt: Date.distantPast, isCached: true, issues: []
         )
-        var activeResultCount = 0
-        for outcome in outcomes {
+        for outcome in outcomes.sorted(by: { $0.source.rawValue < $1.source.rawValue }) {
             if let issue = outcome.issue { result.issues.append(issue) }
             guard let enrichment = outcome.result else { continue }
-            activeResultCount += 1
+            result.issues.append(contentsOf: enrichment.issues)
+            guard enrichment.receivedCount > 0 else { continue }
             result.receivedCount += enrichment.receivedCount
             result.capturedAt = max(result.capturedAt, enrichment.capturedAt)
             result.isCached = result.isCached && enrichment.isCached
-            result.issues.append(contentsOf: enrichment.issues)
             switch outcome.source {
             case .backend:
                 result.value = enrichment.value
@@ -3527,79 +3671,72 @@ final class PlannerViewModel {
                     option.mode == .train && option.quotes.contains { $0.provider == .railway12306 }
                 }
                 result.value = NativeRailwayOptionMerger.merging(incoming, into: result.value)
-            case .fliggy, .qunar:
-                let provider: TravelProvider = outcome.source == .fliggy ? .fliggy : .qunar
+            case .fliggy, .qunar, .tourMind, .routeAnyDay:
+                let provider: TravelProvider = switch outcome.source {
+                case .fliggy: .fliggy
+                case .tourMind: .tourMind
+                case .routeAnyDay: .routeAnyDay
+                default: .qunar
+                }
                 for direction in [TransportDirection.outbound, .returnTrip] {
                     let incoming = enrichment.value.filter { option in
-                        option.mode == .flight
-                            && option.journeyDirection == direction
+                        option.mode == .flight && option.journeyDirection == direction
                             && option.quotes.contains { $0.provider == provider }
                     }
                     result.value = NativeFlightOptionMerger.merging(
-                        incoming,
-                        into: result.value,
-                        provider: provider,
-                        direction: direction
+                        incoming, into: result.value, provider: provider, direction: direction
                     )
                 }
             }
         }
-        if activeResultCount == 0 { result.isCached = false }
-        guard !Task.isCancelled else { throw CancellationError() }
-        var outboundOptions = result.value.filter { $0.journeyDirection == .outbound }
-        var inboundOptions = result.value.filter { $0.journeyDirection == .returnTrip }
-        if let fixedOutboundOption, !outboundOptions.contains(where: { $0.id == fixedOutboundOption.id }) {
-            outboundOptions.append(fixedOutboundOption)
-        }
-        if let fixedReturnOption, !inboundOptions.contains(where: { $0.id == fixedReturnOption.id }) {
-            inboundOptions.append(fixedReturnOption)
-        }
-        // A search can replace dozens of fares. Keep that data update atomic so
-        // it cannot hitch the map while the user is dragging the panel.
-        transportOptions = outboundOptions
-        returnTransportOptions = inboundOptions
-        if let fixedOutboundID,
-           transportOptions.contains(where: { $0.id == fixedOutboundID }) {
-            selectedTransportID = fixedOutboundID
-        }
-        if let fixedReturnID,
-           returnTransportOptions.contains(where: { $0.id == fixedReturnID }) {
-            selectedReturnTransportID = fixedReturnID
-        }
-        let selectedOutbound = transportOptions.first(where: { $0.id == selectedTransportID })
-        if fixedOutboundID == nil && (selectedOutbound == nil
-            || (!selectedOutbound!.quotes.contains(where: \.isCurrentPrice)
-                && transportOptions.contains {
-                    $0.mode == previousOutboundMode && $0.quotes.contains(where: \.isCurrentPrice)
-                })) {
-            selectedTransportID = transportOptions.first {
-                $0.mode == previousOutboundMode && $0.quotes.contains(where: \.isCurrentPrice)
-            }?.id
-                ?? transportOptions.first(where: { $0.quotes.contains(where: \.isCurrentPrice) })?.id
-                ?? transportOptions.first(where: { $0.title == previousOutboundTitle })?.id
-                ?? transportOptions.first(where: \.isRecommended)?.id
-                ?? transportOptions.first?.id
-        }
-        let selectedReturn = returnTransportOptions.first(where: { $0.id == selectedReturnTransportID })
-        if fixedReturnID == nil && (selectedReturn == nil
-            || (!selectedReturn!.quotes.contains(where: \.isCurrentPrice)
-                && returnTransportOptions.contains {
-                    $0.mode == previousReturnMode && $0.quotes.contains(where: \.isCurrentPrice)
-                })) {
-            selectedReturnTransportID = returnTransportOptions.first {
-                $0.mode == previousReturnMode && $0.quotes.contains(where: \.isCurrentPrice)
-            }?.id
-                ?? returnTransportOptions.first(where: { $0.quotes.contains(where: \.isCurrentPrice) })?.id
-                ?? returnTransportOptions.first(where: { $0.title == previousReturnTitle })?.id
-                ?? returnTransportOptions.first(where: \.isRecommended)?.id
-                ?? returnTransportOptions.first?.id
+        if result.receivedCount == 0 {
+            result.capturedAt = .now
+            result.isCached = false
         }
         return result
     }
 
+    func publishTransportQuotes(_ options: [TransportOption], preferred: LongDistanceMode?) {
+        func selection(
+            _ direction: TransportDirection, previous: [TransportOption], selected: UUID?
+        ) -> ([TransportOption], UUID?) {
+            var candidates = options.filter { $0.journeyDirection == direction }
+            let userChoice = manuallySelectedTransport[direction].flatMap { $0 == selected ? $0 : nil }
+            if let keep = fixedTransportID(for: direction) ?? userChoice,
+               let prior = previous.first(where: { $0.id == keep }) {
+                if !candidates.contains(where: { $0.id == keep }) {
+                    if let index = candidates.firstIndex(where: {
+                        $0.mode == prior.mode && $0.title == prior.title && $0.departureTime == prior.departureTime
+                    }) {
+                        var retained = prior
+                        retained.quotes = candidates[index].quotes
+                        candidates[index] = retained
+                    } else {
+                        candidates.append(prior)
+                    }
+                }
+                return (candidates, keep)
+            }
+            let priced = candidates.filter { $0.quotes.contains(where: \.isCurrentPrice) }
+            let explicit = draft.logistics.preferredLongDistanceMode
+            var choice = priced.first { $0.mode == preferred }
+            if choice == nil, let explicit { choice = candidates.first { $0.mode == explicit } }
+            if choice == nil { choice = priced.first }
+            if choice == nil { choice = candidates.first { $0.id == selected } }
+            if choice == nil { choice = candidates.first { $0.mode == preferred } }
+            if choice == nil { choice = candidates.first(where: \.isRecommended) ?? candidates.first }
+            return (candidates, choice?.id)
+        }
+        let outbound = selection(.outbound, previous: transportOptions, selected: selectedTransportID)
+        let inbound = selection(.returnTrip, previous: returnTransportOptions, selected: selectedReturnTransportID)
+        if transportOptions != outbound.0 { transportOptions = outbound.0 }
+        if returnTransportOptions != inbound.0 { returnTransportOptions = inbound.0 }
+        if selectedTransportID != outbound.1 { selectedTransportID = outbound.1 }
+        if selectedReturnTransportID != inbound.1 { selectedReturnTransportID = inbound.1 }
+    }
+
     private func transportQuoteOutcome(
         source: TransportQuoteSource,
-        enabled: Bool,
         currentOptions: [TransportOption],
         origin: String,
         destination: String,
@@ -3607,7 +3744,6 @@ final class PlannerViewModel {
         accessPoints: [AccessPoint],
         accommodation: AccommodationOption?
     ) async -> TransportQuoteOutcome {
-        guard enabled else { return TransportQuoteOutcome(source: source, result: nil, issue: nil) }
         do {
             let result = switch source {
             case .backend:
@@ -3637,6 +3773,12 @@ final class PlannerViewModel {
                     accessPoints: accessPoints,
                     accommodation: accommodation
                 )
+            case .tourMind, .routeAnyDay:
+                try await liveFlightSearch.search(
+                    source == .tourMind ? .tourMind : .routeAnyDay,
+                    origin: origin, destination: destination,
+                    logistics: logistics, accessPoints: accessPoints
+                )
             case .qunar:
                 try await qunarFlightDirectClient.enrichTransportOptions(
                     currentOptions,
@@ -3656,6 +3798,8 @@ final class PlannerViewModel {
             case .railway: "12306"
             case .fliggy: "fliggy"
             case .qunar: "qunar"
+            case .tourMind: "TourMind"
+            case .routeAnyDay: "RouteAnyDay"
             }
             let detail = source == .backend
                 ? "多渠道结果暂未抵达，已改由应用内实时来源继续：\(Self.pricingFailureText(error))"
@@ -3678,21 +3822,37 @@ final class PlannerViewModel {
     }
 
     func openInMaps(_ place: TravelPlace) {
-        let coordinate = place.coordinate.clLocationCoordinate
-        let item: MKMapItem
-        if #available(iOS 26.0, *) {
-            item = MKMapItem(
-                location: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude),
-                address: nil
-            )
-        } else {
-            item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
+        MapRoutingService.mapItem(place).openInMaps()
+    }
+
+    func openDirections(for item: ScheduleItem) {
+        guard let index = item.transferIndex, index >= 0, index + 1 < currentStops.count else { return }
+        let from = MapRoutingService.mapItem(currentStops[index])
+        let to = MapRoutingService.mapItem(currentStops[index + 1])
+        let mode = switch draft.travelMode {
+        case .walking: MKLaunchOptionsDirectionsModeWalking
+        case .driving: MKLaunchOptionsDirectionsModeDriving
+        case .transit: MKLaunchOptionsDirectionsModeTransit
         }
-        item.name = place.name
-        item.openInMaps()
+        MKMapItem.openMaps(with: [from, to], launchOptions: [MKLaunchOptionsDirectionsModeKey: mode])
+    }
+
+    var displaysOpenStreetMapData: Bool {
+        currentStops.contains { $0.source.contains("OpenStreetMap") }
+            || currentLegs.contains { $0.route.source == .openStreetMap }
+            || (planMapFocus == .transport && [selectedOutboundTransfer, selectedReturnTransfer].contains {
+                $0?.routeKind == .openStreetMap
+            })
     }
 
     func reset() {
+        planningRequestID = UUID()
+        requestedPlaceNames = []
+        plannedAttractionPlaces = []
+        attractionCandidates = []
+        selectedAttractionIDs = []
+        manuallySelectedTransport = [:]
+        if let activeRequestID { endRequest(activeRequestID) }
         ticketTask?.cancel()
         routeTask?.cancel()
         revealTask?.cancel()
@@ -3745,6 +3905,13 @@ final class PlannerViewModel {
     }
 
     private func clearPlanContentForNewDestination() {
+        planningRequestID = UUID()
+        manuallySelectedTransport = [:]
+        plannedAttractionPlaces = []
+        originResolution = nil
+        attractionCandidates = []
+        selectedAttractionIDs = []
+        clearItineraryHistory()
         ticketTask?.cancel()
         routeTask?.cancel()
         revealTask?.cancel()
@@ -3819,7 +3986,7 @@ final class PlannerViewModel {
         itineraryNeedsLogisticsRefresh = true
         fitCurrentDay(animated: true)
 
-        guard refreshRoute, dayIndices.contains(selectedDayIndex) else { return }
+        guard refreshRoute else { return }
         routeTask?.cancel()
         revealTask?.cancel()
         routeTask = Task { [weak self] in
@@ -3934,7 +4101,12 @@ final class PlannerViewModel {
         let previousDays = itineraryDays
         let places = previousDays.flatMap(\.stops)
         guard !places.isEmpty else { return }
-        let generated = routePlanner.orderPlaces(places, from: planningCenter, draft: draft)
+        let generated = routePlanner.orderPlaces(
+            places,
+            from: planningCenter,
+            draft: draft,
+            timeZone: activeDestinationTimeZone
+        )
         itineraryDays = applyingPlanLocks(to: generated, previousDays: previousDays)
         selectedDayIndex = min(selectedDayIndex, max(itineraryDays.count - 1, 0))
     }
@@ -4027,47 +4199,59 @@ final class PlannerViewModel {
         return routePlanner.deduplicatedPlaces(existingPlaces + [place]).count == existingPlaces.count
     }
 
+    /// Start with the visible day. Populate later days for the budget, pacing
+    /// and exports without blocking the composer or moving the user's camera.
     private func loadRoutesForSelectedDay() async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, let first = currentDay, phase == .ready else { return }
         let requestID = UUID()
         routeRequestID = requestID
-        isRouteLoading = false
-        guard let day = currentDay else { return }
         let mode = draft.travelMode
-        func isCurrent() -> Bool {
-            !Task.isCancelled && routeRequestID == requestID && phase == .ready && draft.travelMode == mode
-                && selectedDayIndex == day.index && currentDay?.stops.map(\.id) == day.stops.map(\.id)
-        }
-
+        let start = draft.logistics.startDate
+        let city = draft.destination
+        let order = [first] + itineraryDays.filter { $0.index != first.index }
         revealTask?.cancel()
-        if let cached = routesByDay[day.index] {
-            visibleLegCount = cached.count
-            return
-        }
-
-        isRouteLoading = true
-        noticeMessage = nil
+        isRouteLoading = false
         defer { if routeRequestID == requestID { isRouteLoading = false } }
-
-        do {
-            let result = try await routePlanner.buildRoutes(for: day, mode: mode)
-            guard isCurrent() else { return }
-            routesByDay[day.index] = result.legs
-            failedSegmentsByDay[day.index] = result.failedSegments
-
-            if result.failedSegments > 0 {
-                noticeMessage = "有 \(result.failedSegments) 段路线暂未返回，已保留可用路段。"
+        for day in order {
+            let active = day.index == first.index
+            let ids = day.stops.map(\.id)
+            func isCurrent() -> Bool {
+                !Task.isCancelled && routeRequestID == requestID && phase == .ready
+                    && draft.travelMode == mode && draft.destination == city && draft.logistics.startDate == start
+                    && selectedDayIndex == first.index
+                    && itineraryDays.first(where: { $0.index == day.index })?.stops.map(\.id) == ids
             }
-
-            revealRoutes(result.legs)
-        } catch is CancellationError {
-            return
-        } catch {
             guard isCurrent() else { return }
-            routesByDay[day.index] = nil
-            failedSegmentsByDay[day.index] = max(day.stops.count - 1, 0)
-            visibleLegCount = 0
-            noticeMessage = "路线暂时无法加载；地点仍可查看，稍后切换日期可重试。"
+            if let cached = routesByDay[day.index], failedSegmentsByDay[day.index] != nil {
+                if active { visibleLegCount = cached.count }
+                continue
+            }
+            if active { isRouteLoading = day.stops.count > 1 }
+            var partial: [PlannedLeg] = []
+            do {
+                let result = try await routePlanner.buildRoutes(
+                    for: day, mode: mode,
+                    departure: { [weak self] id in self?.legDeparture(from: id, on: day) },
+                    onLeg: { [weak self] leg in
+                        guard let self, isCurrent() else { return }
+                        partial.append(leg)
+                        self.routesByDay[day.index] = partial
+                        if active { self.visibleLegCount = partial.count }
+                    }
+                )
+                guard isCurrent() else { return }
+                if partial.isEmpty { routesByDay[day.index] = result.legs }
+                failedSegmentsByDay[day.index] = result.failedSegments
+                if active { visibleLegCount = result.legs.count }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard isCurrent() else { return }
+                routesByDay[day.index] = nil
+                failedSegmentsByDay[day.index] = max(day.stops.count - 1, 0)
+                if active { visibleLegCount = 0 }
+            }
+            if active { isRouteLoading = false }
         }
     }
 
@@ -4189,12 +4373,15 @@ final class PlannerViewModel {
 
     private func tourismConstraints(for day: ItineraryDay) -> TourismDayConstraints {
         guard !itineraryDays.isEmpty else { return .none }
+        let tz = activeDestinationTimeZone
+        let partyTransferExtra = TourismPlanningPolicy().partyExtraTransferBufferMinutes(for: draft.logistics)
+        let crossHubNote = crossStationMismatchNote()
         var constraints = TourismDayConstraints.none
 
         if day.index == itineraryDays.first?.index,
            let arrivalTime = selectedTransport?.arrivalTime {
-            let transferMinutes = selectedOutboundTransfer?.durationMinutes
-                ?? (draft.logistics.skipAccommodation ? 30 : 45)
+            let transferMinutes = (selectedOutboundTransfer?.durationMinutes
+                ?? (draft.logistics.skipAccommodation ? 30 : 45)) + partyTransferExtra
             let exitAndSettleMinutes: Int = switch selectedTransport?.mode {
             case .some(.flight): 45
             case .some(.train): 25
@@ -4202,16 +4389,19 @@ final class PlannerViewModel {
             case .some(.driving): 10
             case .none: 25
             }
-            let rawStart = Self.minuteOfDay(arrivalTime) + transferMinutes + exitAndSettleMinutes
+            let rawStart = Self.minuteOfDay(arrivalTime, timeZone: tz) + transferMinutes + exitAndSettleMinutes
             constraints.earliestStartMinute = min(rawStart, 23 * 60 + 55)
+            let arrivalStation = selectedTransport?.arrivalAccessPoint?.name
+                ?? selectedTransport?.destinationName
+            let stationPrefix = arrivalStation.map { "抵达\($0)后，" } ?? "按抵达时刻，"
             constraints.startNote = rawStart >= 24 * 60
                 ? "抵达、出站与接驳预计跨过午夜，当天不宜再排主要游览"
-                : "按抵达时刻，加上约\(transferMinutes)分钟接驳和\(exitAndSettleMinutes)分钟出站安顿后开始"
+                : "\(stationPrefix)加上约\(transferMinutes)分钟接驳和\(exitAndSettleMinutes)分钟出站安顿后开始"
         }
 
         if day.index == itineraryDays.last?.index,
            let departureTime = selectedReturnTransport?.departureTime {
-            let transferMinutes = selectedReturnTransfer?.durationMinutes ?? 45
+            let transferMinutes = (selectedReturnTransfer?.durationMinutes ?? 45) + partyTransferExtra
             let checkInBufferMinutes: Int = switch selectedReturnTransport?.mode {
             case .some(.flight): 120
             case .some(.train): 60
@@ -4219,16 +4409,30 @@ final class PlannerViewModel {
             case .some(.driving): 15
             case .none: 60
             }
-            let leaveBy = Self.minuteOfDay(departureTime) - transferMinutes - checkInBufferMinutes
+            let leaveBy = Self.minuteOfDay(departureTime, timeZone: tz) - transferMinutes - checkInBufferMinutes
             constraints.latestEndMinute = max(leaveBy, 0)
-            constraints.endNote = "按约\(transferMinutes)分钟接驳，并为\(selectedReturnTransport?.mode.shortTitle ?? "返程")预留\(checkInBufferMinutes)分钟提前到达"
+            let departureStation = selectedReturnTransport?.arrivalAccessPoint?.name
+                ?? selectedReturnTransport?.originName
+            let stationLabel = departureStation.map { "前往\($0)" } ?? "前往返程枢纽"
+            let baseNote = "\(stationLabel)按约\(transferMinutes)分钟接驳，并为\(selectedReturnTransport?.mode.shortTitle ?? "返程")预留\(checkInBufferMinutes)分钟提前进站"
+            constraints.endNote = crossHubNote.map { "\(baseNote)（\($0)）" } ?? baseNote
         }
 
         return constraints
     }
 
-    private static func minuteOfDay(_ date: Date) -> Int {
-        let components = Calendar.current.dateComponents([.hour, .minute], from: date)
+    private func crossStationMismatchNote() -> String? {
+        guard let outboundHub = (selectedTransport?.arrivalAccessPoint?.name ?? selectedTransport?.destinationName)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let returnHub = (selectedReturnTransport?.arrivalAccessPoint?.name ?? selectedReturnTransport?.originName)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !outboundHub.isEmpty, !returnHub.isEmpty,
+              outboundHub != returnHub else { return nil }
+        return "注意去程抵\(outboundHub)、返程从\(returnHub)出发，请勿走错枢纽"
+    }
+
+    private static func minuteOfDay(_ date: Date, timeZone: TimeZone = .current) -> Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents([.hour, .minute], from: date)
         return max((components.hour ?? 0) * 60 + (components.minute ?? 0), 0)
     }
 

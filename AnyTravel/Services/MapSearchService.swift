@@ -2,322 +2,347 @@ import CoreLocation
 import Foundation
 import MapKit
 
+@MainActor
 struct MapSearchService {
+    typealias PlaceLookup = @MainActor (String, DestinationResolution, TripInterest) async throws -> [TravelPlace]
     private let amapClient: AMapPlaceClient
     private let guideKnowledge: DomesticGuideKnowledgeStore
+    private let placeLookup: PlaceLookup?
 
     init(
         amapClient: AMapPlaceClient = AMapPlaceClient(),
-        guideKnowledge: DomesticGuideKnowledgeStore = .shared
+        guideKnowledge: DomesticGuideKnowledgeStore = .shared,
+        placeLookup: PlaceLookup? = nil
     ) {
         self.amapClient = amapClient
         self.guideKnowledge = guideKnowledge
+        self.placeLookup = placeLookup
     }
 
     func resolveDestination(_ query: String) async throws -> DestinationResolution {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw PlanningError.emptyDestination }
-
-        if let guideDestination = guideKnowledge.resolveDestination(trimmed) {
-            return guideDestination
-        }
-
+        try Task.checkCancellation()
+        // Only use the guide to disambiguate the city. No bundled stops enter a search.
+        let hint = guideKnowledge.resolveDestination(trimmed)
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = trimmed
-        request.resultTypes = [.address, .pointOfInterest]
-
-        let response = try await MKLocalSearch(request: request).start()
-        guard let mapItem = response.mapItems.first else {
-            throw PlanningError.destinationNotFound
+        request.resultTypes = .address
+        if let hint { request.region = hint.region }
+        async let verification = independentlyLocate(trimmed, hint: hint)
+        let response = try? await MKLocalSearch(request: request).start()
+        let anchor = await verification
+        try Task.checkCancellation()
+        let expectedZone = DomesticGuideKnowledgeStore.timeZone(for: trimmed, country: nil)
+        let item = response?.mapItems.first(where: { item in
+            if let anchor {
+                return distance(
+                    from: CLLocation(latitude: anchor.latitude, longitude: anchor.longitude),
+                    to: Coordinate(item.anyTravelCoordinate)
+                ) <= 45_000
+            }
+            // The first fuzzy result for a city may be in a different country.
+            let city = canonicalName(trimmed)
+            let name = canonicalName((item.name ?? "") + item.anyTravelAddress)
+            return !city.isEmpty && name.contains(city)
+                && (expectedZone == .current || item.timeZone == nil || item.timeZone == expectedZone)
+        })
+        if let item, let response {
+            let coordinate = item.anyTravelCoordinate
+            return DestinationResolution(
+                title: hint?.title ?? trimmed, coordinate: Coordinate(coordinate),
+                region: normalizedCityRegion(proposed: response.boundingRegion, around: coordinate),
+                timeZone: item.timeZone ?? hint?.timeZone ?? expectedZone
+            )
         }
-
-        let coordinate = mapItem.anyTravelCoordinate
-        let region = normalizedCityRegion(
-            proposed: response.boundingRegion,
-            around: coordinate
-        )
-
+        if let hint { return hint }
+        guard let anchor else { throw PlanningError.destinationNotFound }
+        let zone = await Self.timeZone(at: anchor) ?? expectedZone
         return DestinationResolution(
-            title: mapItem.name?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? trimmed,
-            coordinate: Coordinate(coordinate),
-            region: region
+            title: trimmed, coordinate: anchor,
+            region: MKCoordinateRegion(center: anchor.clLocationCoordinate, latitudinalMeters: 28_000, longitudinalMeters: 28_000),
+            timeZone: zone
         )
+    }
+
+    @concurrent
+    private static func timeZone(at coordinate: Coordinate) async -> TimeZone? {
+        if #available(iOS 26.0, *) {
+            let request = MKReverseGeocodingRequest(
+                location: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+            )
+            return try? await request?.mapItems.first?.timeZone
+        }
+        return nil
+    }
+
+    private func independentlyLocate(_ name: String, hint: DestinationResolution?) async -> Coordinate? {
+        if let hint { return hint.coordinate }
+        return try? await amapClient.geocode(name)
     }
 
     func discoverPlaces(
-        around destination: DestinationResolution,
-        draft: TripDraft
+        around destination: DestinationResolution, draft: TripDraft,
+        requested: [String] = []
     ) async throws -> [TravelPlace] {
-        let interests = TripInterest.allCases.filter(draft.interests.contains)
-        let activeInterests = interests.isEmpty ? [.gardens, .food] : interests
-        let targetCount = min(max(draft.dayCount, 1) * draft.pace.stopsPerDay, 20)
-        let center = CLLocation(
-            latitude: destination.coordinate.latitude,
-            longitude: destination.coordinate.longitude
+        let target = min(max(draft.dayCount, 1) * draft.pace.stopsPerDay, 20)
+        let candidates = try await discoverAttractionCandidates(
+            around: destination, draft: draft, limit: 60, requested: requested
         )
-
-        var buckets: [TripInterest: [TravelPlace]] = [:]
-        var seen = Set<String>()
-
-        for place in guideKnowledge.places(for: destination.title) {
-            let key = deduplicationKey(name: place.name, coordinate: place.coordinate.clLocationCoordinate)
-            guard seen.insert(key).inserted else { continue }
-            buckets[place.interest, default: []].append(place)
-        }
-
-        for interest in activeInterests {
-            let request = MKLocalSearch.Request()
-            request.naturalLanguageQuery = "\(draft.destination) \(interest.searchTerm)"
-            request.region = destination.region
-            request.resultTypes = .pointOfInterest
-
-            do {
-                let response = try await MKLocalSearch(request: request).start()
-                let places = response.mapItems.compactMap { item -> TravelPlace? in
-                    guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty else {
-                        return nil
-                    }
-
-                    let coordinate = item.anyTravelCoordinate
-                    let distance = center.distance(
-                        from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-                    )
-                    guard distance <= 45_000 else { return nil }
-
-                    let key = deduplicationKey(name: name, coordinate: coordinate)
-                    guard seen.insert(key).inserted else { return nil }
-
-                    return TravelPlace(
-                        name: name,
-                        address: item.anyTravelAddress,
-                        coordinate: Coordinate(coordinate),
-                        interest: interest
-                    )
-                }
-                .sorted {
-                    distance(from: center, to: $0.coordinate) < distance(from: center, to: $1.coordinate)
-                }
-
-                buckets[interest] = Array(places.prefix(max(targetCount, 6)))
-            } catch {
-                buckets[interest] = []
-            }
-
-            if amapClient.isConfigured,
-               let amapPlaces = try? await amapClient.search(
-                   keywords: interest.searchTerm,
-                   city: draft.destination,
-                   interest: interest,
-                   limit: min(max(targetCount, 6), 20)
-               ) {
-                for place in amapPlaces {
-                    guard distance(from: center, to: place.coordinate) <= 45_000 else { continue }
-                    let key = deduplicationKey(
-                        name: place.name,
-                        coordinate: place.coordinate.clLocationCoordinate
-                    )
-                    guard seen.insert(key).inserted else { continue }
-                    buckets[interest, default: []].append(place)
-                }
-                buckets[interest]?.sort {
-                    distance(from: center, to: $0.coordinate) < distance(from: center, to: $1.coordinate)
+        var selected = candidates.filter { $0.planningPriority == .primary }
+        let preferred = TripInterest.allCases.filter(draft.interests.contains)
+        let buckets = Dictionary(grouping: candidates.filter { $0.planningPriority != .primary }, by: \.interest)
+        for index in 0..<target {
+            for interest in preferred where selected.count < target {
+                if let bucket = buckets[interest], bucket.indices.contains(index) {
+                    selected.append(bucket[index])
                 }
             }
         }
-
-        var selected: [TravelPlace] = []
-        var index = 0
-        while selected.count < targetCount {
-            var appended = false
-            for interest in activeInterests {
-                guard let bucket = buckets[interest], bucket.indices.contains(index) else { continue }
-                selected.append(bucket[index])
-                appended = true
-                if selected.count == targetCount { break }
-            }
-            if !appended { break }
-            index += 1
+        var seen = Set(selected.map(\.id))
+        for place in candidates where selected.count < target && seen.insert(place.id).inserted {
+            selected.append(place)
         }
-
-        // A traveler may select only one interest, while the bundled city guide
-        // still contains useful nearby highlights. Fill a thin online result set
-        // with the remaining ranked guide places so planning stays useful offline.
-        if selected.count < targetCount {
-            let selectedKeys = Set(selected.map {
-                deduplicationKey(name: $0.name, coordinate: $0.coordinate.clLocationCoordinate)
-            })
-            var fallbackKeys = selectedKeys
-            for place in guideKnowledge.places(for: destination.title) where selected.count < targetCount {
-                let key = deduplicationKey(name: place.name, coordinate: place.coordinate.clLocationCoordinate)
-                guard fallbackKeys.insert(key).inserted else { continue }
-                selected.append(place)
-            }
-        }
-
-        guard selected.count >= min(2, targetCount) else {
-            throw PlanningError.placesNotFound
-        }
-
         return selected
     }
 
+    private struct Query: Sendable {
+        let text: String
+        let interest: TripInterest
+        var explicit = false
+    }
+
+    private func terms(for interest: TripInterest) -> (String, [MKPointOfInterestCategory]) {
+        switch interest {
+        case .culture: ("博物馆", [.museum, .theater])
+        case .gardens: ("景点", [.park, .museum])
+        case .nature: ("公园", [.park, .nationalPark, .beach])
+        case .family: ("动物园", [.zoo, .aquarium, .amusementPark])
+        case .food: ("餐馆", [.restaurant])
+        case .night: ("夜市", [.nightlife, .theater])
+        }
+    }
+
     func discoverAttractionCandidates(
-        around destination: DestinationResolution,
-        draft: TripDraft,
-        limit: Int = 60
+        around destination: DestinationResolution, draft: TripDraft,
+        limit: Int = 60, requested: [String] = []
     ) async throws -> [TravelPlace] {
-        let activeInterests = TripInterest.allCases.filter(draft.interests.contains)
-        let interestQueries = (activeInterests.isEmpty ? [.gardens, .culture, .nature] : activeInterests)
-            .prefix(5)
-            .map { (query: $0.searchTerm, interest: $0, bonus: 76.0) }
-        let querySpecs: [(query: String, interest: TripInterest, bonus: Double)] = [
-            ("热门景点", .culture, 112),
-            ("必去景点", .culture, 106),
-            ("地标 名胜古迹", .gardens, 96)
-        ] + interestQueries
-        let center = CLLocation(
-            latitude: destination.coordinate.latitude,
-            longitude: destination.coordinate.longitude
-        )
-        var candidates: [TravelPlace] = guideKnowledge.places(for: destination.title)
-
-        for spec in querySpecs {
-            let mapRequest = MKLocalSearch.Request()
-            mapRequest.naturalLanguageQuery = "\(destination.title) \(spec.query)"
-            mapRequest.region = destination.region
-            mapRequest.resultTypes = .pointOfInterest
-            if let response = try? await MKLocalSearch(request: mapRequest).start() {
-                for (index, item) in response.mapItems.prefix(20).enumerated() {
-                    guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
-                          isLikelyAttraction(name, interest: spec.interest) else { continue }
-                    let coordinate = item.anyTravelCoordinate
-                    let distanceMeters = center.distance(
-                        from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-                    )
-                    guard distanceMeters <= 60_000 else { continue }
-                    let score = spec.bonus - Double(index) * 2.2 - min(distanceMeters / 10_000, 8)
-                    mergeCandidate(
-                        TravelPlace(
-                            name: name,
-                            address: item.anyTravelAddress,
-                            coordinate: Coordinate(coordinate),
-                            interest: spec.interest,
-                            source: "Apple Maps · 在线搜索",
-                            popularity: AttractionPopularity(
-                                score: score,
-                                evidence: ["“\(spec.query)”在线结果第 \(index + 1) 位"]
-                            )
-                        ),
-                        into: &candidates
-                    )
+        let active = TripInterest.allCases.filter(draft.interests.contains)
+        var queries = requested.prefix(10).map { Query(text: $0, interest: .culture, explicit: true) }
+        var seen = Set(queries.map(\.text))
+        for interest in active + [.gardens, .culture, .nature] {
+            let term = terms(for: interest).0
+            if seen.insert(term).inserted { queries.append(Query(text: term, interest: interest)) }
+        }
+        var candidates: [TravelPlace] = []
+        var lookedUpArea = false
+        let target = min(max(draft.dayCount, 1) * draft.pace.stopsPerDay, 20)
+        // Keep explicit names and selected interests ahead of generic discovery.
+        // At most three MapKit searches at once. Network fallbacks run only for gaps.
+        for start in stride(from: 0, to: queries.count, by: 3) {
+            try Task.checkCancellation()
+            if start >= requested.count + active.count && candidates.count >= target { break }
+            let batch = Array(queries[start..<min(start + 3, queries.count)])
+            let batches = await withTaskGroup(of: (Int, [TravelPlace]).self) { group in
+                for (index, query) in batch.enumerated() {
+                    group.addTask { (index, (try? await localResults(query, around: destination)) ?? []) }
                 }
+                var replies: [Int: [TravelPlace]] = [:]
+                for await (index, places) in group { replies[index] = places }
+                return replies
             }
-
-            if amapClient.isConfigured,
-               let amapPlaces = try? await amapClient.search(
-                   keywords: spec.query,
-                   city: draft.destination,
-                   interest: spec.interest,
-                   limit: 20
-               ) {
-                for (index, original) in amapPlaces.enumerated() {
-                    guard isLikelyAttraction(original.name, interest: spec.interest),
-                          distance(from: center, to: original.coordinate) <= 60_000 else { continue }
-                    var place = original
-                    let existing = place.popularity ?? AttractionPopularity(score: 0)
-                    place.popularity = AttractionPopularity(
-                        score: existing.score + spec.bonus - Double(index) * 1.6,
-                        rating: existing.rating,
-                        evidence: existing.evidence + ["“\(spec.query)”高德结果第 \(index + 1) 位"]
-                    )
-                    mergeCandidate(place, into: &candidates)
+            try Task.checkCancellation()
+            var gaps: [Query] = []
+            for (index, query) in batch.enumerated() {
+                let matches = matching(batches[index] ?? [], query: query)
+                if matches.isEmpty { gaps.append(query) }
+                for place in matches { mergeCandidate(place, into: &candidates) }
+            }
+            if placeLookup == nil {
+                if !lookedUpArea && candidates.count < target {
+                    lookedUpArea = true
+                    let nearby = (try? await nearbyLandmarks(around: destination)) ?? []
+                    for item in nearby {
+                        var place = item
+                        if requested.contains(where: { canonicalName($0) == canonicalName(place.name) }) {
+                            place.planningPriority = .primary
+                        }
+                        mergeCandidate(place, into: &candidates)
+                    }
+                }
+                for query in gaps where query.explicit || candidates.count < target {
+                    if query.explicit && candidates.contains(where: {
+                        $0.planningPriority == .primary && canonicalName($0.name) == canonicalName(query.text)
+                    }) { continue }
+                    try Task.checkCancellation()
+                    let other = await companionResults(query, around: destination)
+                    for place in matching(other, query: query) {
+                        mergeCandidate(place, into: &candidates)
+                    }
                 }
             }
         }
-
+        try Task.checkCancellation()
+        let center = CLLocation(latitude: destination.coordinate.latitude, longitude: destination.coordinate.longitude)
         var ranked = candidates.sorted {
-            let lhsScore = $0.popularity?.score ?? 0
-            let rhsScore = $1.popularity?.score ?? 0
-            if lhsScore != rhsScore { return lhsScore > rhsScore }
+            if ($0.planningPriority == .primary) != ($1.planningPriority == .primary) { return $0.planningPriority == .primary }
+            let lhs = ($0.popularity?.score ?? 0) + (active.contains($0.interest) ? 25 : 0)
+            let rhs = ($1.popularity?.score ?? 0) + (active.contains($1.interest) ? 25 : 0)
+            if lhs != rhs { return lhs > rhs }
             return distance(from: center, to: $0.coordinate) < distance(from: center, to: $1.coordinate)
         }
         for index in ranked.indices {
-            var popularity = ranked[index].popularity ?? AttractionPopularity(score: 0)
-            popularity.rank = index + 1
-            popularity.evidence = Array(NSOrderedSet(array: popularity.evidence).array.compactMap { $0 as? String }.prefix(3))
-            ranked[index].popularity = popularity
+            ranked[index].popularity?.rank = index + 1
         }
-        let result = Array(ranked.prefix(min(max(limit, 1), 80)))
-        guard result.count >= 2 else { throw PlanningError.placesNotFound }
-        return result
+        guard ranked.count >= 2 || ranked.first?.planningPriority == .primary else {
+            throw PlanningError.placesNotFound
+        }
+        return Array(ranked.prefix(min(max(limit, 1), 80)))
+    }
+
+    private func matching(_ places: [TravelPlace], query: Query) -> [TravelPlace] {
+        guard query.explicit else { return places }
+        let key = canonicalName(query.text)
+        let matches = places.filter { canonicalName($0.name).contains(key) }
+        let exact = matches.filter { canonicalName($0.name) == key }
+        guard var match = exact.first ?? (matches.count == 1 ? matches.first : nil) else { return [] }
+        match.planningPriority = .primary
+        return [match]
+    }
+
+    private func localResults(_ query: Query, around destination: DestinationResolution) async throws -> [TravelPlace] {
+        if let placeLookup { return try await placeLookup(query.text, destination, query.interest) }
+        try Task.checkCancellation()
+        let center = CLLocation(latitude: destination.coordinate.latitude, longitude: destination.coordinate.longitude)
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query.explicit ? "\(destination.title) \(query.text)" : query.text
+        if #available(iOS 18.0, *), !query.explicit { request.regionPriority = .required }
+        request.region = destination.region
+        request.resultTypes = .pointOfInterest
+        let response = try? await MKLocalSearch(request: request).start()
+        let filters = terms(for: query.interest).1
+        var items = (response?.mapItems ?? []).filter { item in
+            if query.explicit { return true }
+            if let category = item.pointOfInterestCategory, query.interest != .gardens {
+                return filters.contains(category)
+            }
+            return item.name?.contains(query.text) == true
+        }
+        if !query.explicit && items.count < 5 {
+            try Task.checkCancellation()
+            let nearby = MKLocalPointsOfInterestRequest(center: center.coordinate, radius: 12_000)
+            nearby.pointOfInterestFilter = MKPointOfInterestFilter(including: terms(for: query.interest).1)
+            let result = try? await MKLocalSearch(request: nearby).start()
+            items += result?.mapItems ?? []
+        }
+        try Task.checkCancellation()
+        return items.prefix(25).enumerated().compactMap { index, item in
+            guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
+                  query.explicit || isLikelyAttraction(name, interest: query.interest) else { return nil }
+            let coordinate = Coordinate(item.anyTravelCoordinate)
+            let meters = distance(from: center, to: coordinate)
+            guard meters < (query.explicit ? 65_000 : 35_000) else { return nil }
+            return TravelPlace(
+                name: name, address: item.anyTravelAddress, coordinate: coordinate, interest: query.interest,
+                source: "Apple Maps", retrievedAt: .now,
+                popularity: AttractionPopularity(
+                    score: 100 - Double(index) * 2 - meters / 1_800,
+                    evidence: ["Apple Maps · \(query.text)"]
+                )
+            )
+        }
+    }
+
+    // A single bounded geosearch can supply named landmarks when local category
+    // search is sparse. Coordinates are article locations, not verified entrances.
+    private func nearbyLandmarks(around destination: DestinationResolution) async throws -> [TravelPlace] {
+        let center = destination.coordinate
+        var components = URLComponents(string: "https://zh.wikipedia.org/w/api.php")!
+        components.queryItems = [
+            .init(name: "action", value: "query"), .init(name: "list", value: "geosearch"),
+            .init(name: "gscoord", value: "\(center.latitude)|\(center.longitude)"),
+            .init(name: "gsradius", value: "10000"), .init(name: "gslimit", value: "100"),
+            .init(name: "format", value: "json")
+        ]
+        guard let url = components.url else { return [] }
+        var request = URLRequest(url: url, timeoutInterval: 4)
+        request.setValue("AnyTravel-iOS/0.8.3 (+https://github.com/Rseam-07/AnyTravel)", forHTTPHeaderField: "User-Agent")
+        request.httpShouldHandleCookies = false
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try Task.checkCancellation()
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
+        struct Result: Decodable {
+            struct Places: Decodable {
+                struct Item: Decodable {
+                    let title: String
+                    let lat: Double
+                    let lon: Double
+                }
+                let geosearch: [Item]
+            }
+            let query: Places
+        }
+        let location = CLLocation(latitude: center.latitude, longitude: center.longitude)
+        return try JSONDecoder().decode(Result.self, from: data).query.geosearch.compactMap { item in
+            let title = item.title.components(separatedBy: " (").first ?? item.title
+            let name = title.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? title
+            let interest: TripInterest
+            if name.range(of: #"(博物馆|美术馆|纪念馆|科技馆|纪念堂|美术中心|文学馆|展览馆)$"#, options: .regularExpression) != nil {
+                interest = .culture
+            } else if name.range(of: #"(公园|风景区|植物园|生态园|花园|森林公园|海滩|海滨浴场|海水浴场)$"#, options: .regularExpression) != nil {
+                interest = .nature
+            } else if name.range(of: #"(动物园|水族馆|游乐园|海洋馆|乐园)$"#, options: .regularExpression) != nil {
+                interest = .family
+            } else if name.range(of: #"(祠|城堡|寺|神社|教堂|学宫|古城|古镇|故居|古街|步行街|古塔|清真寺|书院|园林|城墙|宫殿)$"#, options: .regularExpression) != nil {
+                interest = .gardens
+            } else { return nil }
+            let coordinate = Coordinate(latitude: item.lat, longitude: item.lon)
+            let meters = distance(from: location, to: coordinate)
+            guard meters <= 10_000 else { return nil }
+            return TravelPlace(
+                name: name, address: "\(destination.title) · 地标位置，入口请复核", coordinate: coordinate,
+                interest: interest, source: "Wikipedia · 地理搜索", retrievedAt: .now,
+                popularity: AttractionPopularity(score: 74 - meters / 700, evidence: ["Wikipedia · 附近地标"])
+            )
+        }
+    }
+
+    private func companionResults(_ query: Query, around destination: DestinationResolution) async -> [TravelPlace] {
+        guard amapClient.isConfigured, !Task.isCancelled else { return [] }
+        let center = CLLocation(latitude: destination.coordinate.latitude, longitude: destination.coordinate.longitude)
+        let results = (try? await amapClient.search(
+            keywords: query.text, city: destination.title, interest: query.interest, limit: 16
+        )) ?? []
+        var output: [TravelPlace] = []
+        for (index, original) in results.enumerated() {
+            let meters = distance(from: center, to: original.coordinate)
+            guard meters < (query.explicit ? 65_000 : 35_000),
+                  query.explicit || isLikelyAttraction(original.name, interest: query.interest) else { continue }
+            var place = original
+            let previous = original.popularity
+            place.popularity = AttractionPopularity(
+                score: 100 - Double(index) * 2 - meters / 1_800 + (previous?.rating ?? 0),
+                rating: previous?.rating, evidence: (previous?.evidence ?? []) + [original.source]
+            )
+            output.append(place)
+        }
+        return output
     }
 
     func searchPlaces(
-        matching query: String,
-        around destination: DestinationResolution,
-        interest: TripInterest
+        matching query: String, around destination: DestinationResolution, interest: TripInterest
     ) async throws -> [TravelPlace] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-
-        let center = CLLocation(
-            latitude: destination.coordinate.latitude,
-            longitude: destination.coordinate.longitude
-        )
-        var seen = Set<String>()
-        var places: [TravelPlace] = []
-
-        for guidePlace in guideKnowledge.places(for: destination.title)
-        where guidePlace.name.localizedCaseInsensitiveContains(trimmed) {
-            let key = deduplicationKey(name: guidePlace.name, coordinate: guidePlace.coordinate.clLocationCoordinate)
-            if seen.insert(key).inserted {
-                places.append(guidePlace)
+        let spec = Query(text: trimmed, interest: interest, explicit: true)
+        var places = try await localResults(spec, around: destination)
+        if placeLookup == nil && matching(places, query: spec).isEmpty {
+            for item in await companionResults(spec, around: destination) {
+                mergeCandidate(item, into: &places)
             }
         }
-
-        let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = "\(destination.title) \(trimmed)"
-        request.region = destination.region
-        request.resultTypes = .pointOfInterest
-
-        if let response = try? await MKLocalSearch(request: request).start() {
-            let mapPlaces = response.mapItems.compactMap { item -> TravelPlace? in
-                guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty else {
-                    return nil
-                }
-                let coordinate = item.anyTravelCoordinate
-                guard center.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) <= 60_000 else {
-                    return nil
-                }
-                let key = deduplicationKey(name: name, coordinate: coordinate)
-                guard seen.insert(key).inserted else { return nil }
-                return TravelPlace(
-                    name: name,
-                    address: item.anyTravelAddress,
-                    coordinate: Coordinate(coordinate),
-                    interest: interest
-                )
-            }
-            places.append(contentsOf: mapPlaces)
-        }
-        if amapClient.isConfigured,
-           let amapPlaces = try? await amapClient.search(
-               keywords: trimmed,
-               city: destination.title,
-               interest: interest,
-               limit: 12
-           ) {
-            for place in amapPlaces {
-                guard distance(from: center, to: place.coordinate) <= 60_000 else { continue }
-                let key = deduplicationKey(name: place.name, coordinate: place.coordinate.clLocationCoordinate)
-                guard seen.insert(key).inserted else { continue }
-                places.append(place)
-            }
-        }
-
-        return Array(places.sorted {
-            distance(from: center, to: $0.coordinate) < distance(from: center, to: $1.coordinate)
-        }.prefix(12))
+        try Task.checkCancellation()
+        return Array(places.prefix(12))
     }
 
     private func normalizedCityRegion(
@@ -337,15 +362,6 @@ struct MapSearchService {
             center: coordinate,
             span: MKCoordinateSpan(latitudeDelta: 0.24, longitudeDelta: 0.24)
         )
-    }
-
-    private func deduplicationKey(name: String, coordinate: CLLocationCoordinate2D) -> String {
-        let normalizedName = name
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            .replacingOccurrences(of: " ", with: "")
-        let latitude = Int((coordinate.latitude * 10_000).rounded())
-        let longitude = Int((coordinate.longitude * 10_000).rounded())
-        return "\(normalizedName)|\(latitude)|\(longitude)"
     }
 
     private func distance(from center: CLLocation, to coordinate: Coordinate) -> CLLocationDistance {
@@ -383,10 +399,12 @@ struct MapSearchService {
         let newPopularity = candidate.popularity ?? AttractionPopularity(score: 0)
         let shouldUseCandidate = informationScore(candidate) > informationScore(old)
         var merged = shouldUseCandidate ? candidate : old
+        let independent = old.source != candidate.source
+        if old.planningPriority == .primary || candidate.planningPriority == .primary { merged.planningPriority = .primary }
         merged.popularity = AttractionPopularity(
-            score: max(oldPopularity.score, newPopularity.score) + 18,
+            score: max(oldPopularity.score, newPopularity.score) + (independent ? 8 : 0),
             rating: max(oldPopularity.rating ?? 0, newPopularity.rating ?? 0).nonZero,
-            evidence: oldPopularity.evidence + newPopularity.evidence + ["多个在线来源同时出现"]
+            evidence: Array((oldPopularity.evidence + newPopularity.evidence.filter { !oldPopularity.evidence.contains($0) }).prefix(3))
         )
         candidates[duplicateIndex] = merged
     }
@@ -410,7 +428,7 @@ struct MapSearchService {
 
     private func isLikelyAttraction(_ name: String, interest: TripInterest) -> Bool {
         if interest == .food { return true }
-        let excluded = ["旅行社", "停车场", "游客中心", "售票处", "洗手间", "酒店", "宾馆", "公寓"]
+        let excluded = ["咨询窗口", "咨询处", "游客服务", "接待处", "售票", "事務所", "办公室", "旅行社", "停车场", "游客中心", "售票处", "洗手间", "酒店", "宾馆", "公寓", "公交站", "停车位", "服务处", "出入口", "派出所", "管理处", "幼儿园", "写字楼", "便利店", "卫生间"]
         return !excluded.contains(where: name.contains)
     }
 }

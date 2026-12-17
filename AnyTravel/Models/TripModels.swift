@@ -183,6 +183,7 @@ struct TravelPlace: Codable, Hashable, Identifiable, Sendable {
     let coordinate: Coordinate
     let interest: TripInterest
     let source: String
+    let retrievedAt: Date?
     let openingHoursToday: String?
     let openingHoursWeek: String?
     var ticketQuote: ProviderQuote?
@@ -196,6 +197,7 @@ struct TravelPlace: Codable, Hashable, Identifiable, Sendable {
         coordinate: Coordinate,
         interest: TripInterest,
         source: String = "Apple Maps",
+        retrievedAt: Date? = nil,
         openingHoursToday: String? = nil,
         openingHoursWeek: String? = nil,
         ticketQuote: ProviderQuote? = nil,
@@ -208,6 +210,7 @@ struct TravelPlace: Codable, Hashable, Identifiable, Sendable {
         self.coordinate = coordinate
         self.interest = interest
         self.source = source
+        self.retrievedAt = retrievedAt
         self.openingHoursToday = openingHoursToday
         self.openingHoursWeek = openingHoursWeek
         self.ticketQuote = ticketQuote
@@ -299,6 +302,28 @@ struct DestinationResolution: Sendable {
     let title: String
     let coordinate: Coordinate
     let region: MKCoordinateRegion
+    var timeZone: TimeZone
+
+    init(
+        title: String,
+        coordinate: Coordinate,
+        region: MKCoordinateRegion,
+        timeZone: TimeZone = .current
+    ) {
+        self.title = title
+        self.coordinate = coordinate
+        self.region = region
+        self.timeZone = timeZone
+    }
+}
+
+struct MappedRoute {
+    let polyline: MKPolyline?
+    let distance: CLLocationDistance
+    let expectedTravelTime: TimeInterval
+    let source: LocalTransferRouteKind
+    let queriedAt: Date
+    let departure: Date?
 }
 
 struct PlannedLeg: Identifiable {
@@ -306,7 +331,7 @@ struct PlannedLeg: Identifiable {
     let dayIndex: Int
     let sourceID: TravelPlace.ID
     let destinationID: TravelPlace.ID
-    let route: MKRoute
+    let route: MappedRoute
 }
 
 struct RouteBuildResult {
@@ -366,7 +391,7 @@ enum PlanningError: LocalizedError {
         case .emptyDestination: "先输入一个城市或目的地。"
         case .destinationNotFound: "没有找到这个目的地，请换一种写法后重试。"
         case .placesNotFound: "附近暂时没有找到足够的匹配地点，可以减少偏好后重试。"
-        case .routeUnavailable: "Apple Maps 暂时没有返回这一天的可用路线。"
+        case .routeUnavailable: "地图暂时没有返回这一天的可用路线。"
         case .saveFailed: "行程暂时无法保存，请稍后再试。"
         }
     }

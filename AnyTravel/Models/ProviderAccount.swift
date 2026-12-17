@@ -58,7 +58,7 @@ enum ProviderAccount: String, CaseIterable, Codable, Hashable, Identifiable, Sen
         case .fliggy: self = .fliggy
         case .tripCom: self = .tripCom
         case .railway12306: self = .railway12306
-        case .skyscanner, .rollingGo, .propertyOfficial, .attractionOfficial, .anyTravelEstimate: return nil
+        case .tourMind, .routeAnyDay, .skyscanner, .rollingGo, .propertyOfficial, .attractionOfficial, .anyTravelEstimate: return nil
         }
     }
 }

@@ -373,8 +373,18 @@ struct ExpensePlanner {
 struct ScheduleBuilder {
     private let policy = TourismPlanningPolicy()
 
-    func fixedTimeRangeText(for place: TravelPlace, startMinute: Int, pace: TripPace) -> String {
-        let endMinute = startMinute + policy.visitMinutes(for: place, pace: pace)
+    struct LegKey: Hashable, Sendable {
+        let sourceID: TravelPlace.ID
+        let destinationID: TravelPlace.ID
+    }
+
+    func fixedTimeRangeText(
+        for place: TravelPlace,
+        startMinute: Int,
+        pace: TripPace,
+        logistics: TripLogistics? = nil
+    ) -> String {
+        let endMinute = startMinute + policy.visitMinutes(for: place, pace: pace, logistics: logistics)
         return rangeText(from: startMinute, to: endMinute)
     }
 
@@ -385,9 +395,14 @@ struct ScheduleBuilder {
         travelMode: TravelMode = .walking,
         constraints: TourismDayConstraints = .none,
         plannedDate: Date? = nil,
-        lockedVisits: [LockedVisit] = []
+        lockedVisits: [LockedVisit] = [],
+        legTravelMinutes: [LegKey: Int] = [:],
+        legDescriptions: [LegKey: String] = [:],
+        logistics: TripLogistics? = nil,
+        timeZone: TimeZone = .current
     ) -> [ScheduleItem] {
         let rhythm = policy.rhythm(for: pace)
+        let partyTransferExtra = policy.partyExtraTransferBufferMinutes(for: logistics)
         var result: [ScheduleItem] = []
         var currentMinute = max(rhythm.startMinute, constraints.earliestStartMinute ?? rhythm.startMinute)
         var lunchIncluded = false
@@ -420,20 +435,25 @@ struct ScheduleBuilder {
                     lunchIncluded = true
                 }
 
-                let travelMinutes = policy.estimatedTravelMinutes(
+                let legKey = LegKey(sourceID: previous.id, destinationID: stop.id)
+                let actualLegMinutes = legTravelMinutes[legKey]
+                let baseTravel = actualLegMinutes ?? policy.estimatedTravelMinutes(
                     from: previous.coordinate,
                     to: stop.coordinate,
                     mode: travelMode
-                ) + rhythm.transferBufferMinutes
+                )
+                let travelMinutes = baseTravel + rhythm.transferBufferMinutes + partyTransferExtra
                 let travelStart = currentMinute
                 currentMinute += travelMinutes
+                let routeBasis = legDescriptions[legKey] ?? (actualLegMinutes != nil ? "地图实测路网耗时" : "距离估算，待查路线")
+                let partyBasis = partyTransferExtra > 0 ? "、亲子/长辈慢行缓冲" : ""
                 result.append(
                     ScheduleItem(
                         id: "\(day.index)-transfer-\(index)",
                         timeText: rangeText(from: travelStart, to: currentMinute),
                         title: "前往\(stop.name)",
-                        detail: "\(travelMode.title) · 含换乘、找路与进场缓冲，实际以地图路线为准",
-                        placeID: nil
+                        detail: "\(travelMode.title) · \(routeBasis)（含换乘、找路\(partyBasis)）",
+                        placeID: nil, transferStartMinute: travelStart, transferIndex: index - 1
                     )
                 )
             }
@@ -484,9 +504,10 @@ struct ScheduleBuilder {
             let lockedRange = lockedVisits
                 .first(where: { $0.placeID == stop.id })
                 .flatMap { parsedRange($0.timeText) }
-            let defaultVisitMinutes = policy.visitMinutes(for: stop, pace: pace)
+            let defaultVisitMinutes = policy.visitMinutes(for: stop, pace: pace, logistics: logistics)
             let visitMinutes = lockedRange.map { max($0.end - $0.start, 15) } ?? defaultVisitMinutes
-            let openingState = policy.openingState(for: stop, on: plannedDate)
+            let openingState = policy.openingState(for: stop, on: plannedDate, timeZone: timeZone)
+            let requiresReservation = policy.requiresAdvanceReservation(stop)
             let openingWindow: TourismPlanningPolicy.OpeningWindow? = if case let .open(window) = openingState {
                 window
             } else {
@@ -514,18 +535,22 @@ struct ScheduleBuilder {
             let ticketNote = stop.ticketQuote.map {
                 " · \($0.provider.title)\($0.priceText)（\($0.kind.title)）"
             } ?? ""
+            let reservationSuffix = requiresReservation ? "，需提前实名预约" : ""
             let openingNote: String
             let isClosed: Bool
             if case .normallyClosed = openingState { isClosed = true } else { isClosed = false }
+            let exceedsClosing = openingWindow.map { currentMinute > $0.endMinute } == true
+            let displacedLock = lockedRange.map { start != $0.start } == true
+
             if case let .normallyClosed(note) = openingState {
                 openingNote = " · \(note)"
             } else if let openingWindow {
                 let dayLabel = plannedDate == nil ? "今日" : "计划日"
-                openingNote = currentMinute > openingWindow.endMinute
-                    ? " · 预计可能越过\(dayLabel)营业时段，请调整或复核"
-                    : " · \(dayLabel)营业\(policy.clock(openingWindow.startMinute))–\(policy.clock(openingWindow.endMinute))，仍需复核"
+                openingNote = exceedsClosing
+                    ? " · 预计\(policy.clock(currentMinute))结束，越过\(dayLabel)闭馆时刻\(policy.clock(openingWindow.endMinute))，请调整或复核"
+                    : " · \(dayLabel)营业\(policy.clock(openingWindow.startMinute))–\(policy.clock(openingWindow.endMinute))\(reservationSuffix)，仍需复核"
             } else {
-                openingNote = " · 开放与预约请复核"
+                openingNote = requiresReservation ? " · 需提前实名预约，开放时段请复核" : " · 开放与预约请复核"
             }
             let lockNote: String
             if let lockedRange {
@@ -535,6 +560,23 @@ struct ScheduleBuilder {
             } else {
                 lockNote = ""
             }
+            let conflictKind: ScheduleItem.ConflictKind?
+            let suggestedAdjustment: String?
+            if isClosed {
+                conflictKind = .venueClosed
+                suggestedAdjustment = "“\(stop.name)”当天常规闭馆，建议移到非闭馆日或换成同片区其他景点。"
+            } else if exceedsClosing, let openingWindow {
+                conflictKind = .beyondClosingHours
+                suggestedAdjustment = index > 0
+                    ? "“\(stop.name)”预计\(policy.clock(currentMinute))结束，晚于\(policy.clock(openingWindow.endMinute))闭馆；建议调到当天上午首站、缩短前序停留或挪到次日。"
+                    : "“\(stop.name)”预计\(policy.clock(currentMinute))结束，晚于\(policy.clock(openingWindow.endMinute))闭馆；建议更早出发或改到完整游览日。"
+            } else if displacedLock, let lockedRange {
+                conflictKind = .lockedSlotDisplaced
+                suggestedAdjustment = "前序安排挤占了“\(stop.name)”锁定的\(policy.clock(lockedRange.start))入场时段；建议移走前序站点或改用更快交通方式。"
+            } else {
+                conflictKind = nil
+                suggestedAdjustment = nil
+            }
             result.append(
                 ScheduleItem(
                     id: "\(day.index)-\(stop.id)",
@@ -543,8 +585,9 @@ struct ScheduleBuilder {
                     detail: "\(stop.interest.visitIntroduction) · 预计停留\(policy.durationText(visitMinutes))\(mealNote)\(openingNote)\(ticketNote)\(lockNote)",
                     placeID: stop.id,
                     visitStartMinute: start,
-                    hasTimeConflict: isClosed || openingWindow.map { currentMinute > $0.endMinute } == true
-                        || lockedRange.map { start != $0.start } == true
+                    hasTimeConflict: conflictKind != nil,
+                    conflictKind: conflictKind,
+                    suggestedAdjustment: suggestedAdjustment
                 )
             )
         }
@@ -560,16 +603,23 @@ struct ScheduleBuilder {
 
         if let latestEndMinute = constraints.latestEndMinute {
             let isConflicted = currentMinute > latestEndMinute
+            let lastStopName = day.stops.last?.name ?? "最后一站"
+            let overrunMinutes = max(currentMinute - latestEndMinute, 0)
+            let suggestion: String? = isConflicted
+                ? "受“\(lastStopName)”结束较晚影响，比最晚出发截止晚约\(overrunMinutes)分钟；建议删减或前移“\(lastStopName)”、改乘更晚班次，或切换更快接驳方式。"
+                : nil
             result.append(
                 ScheduleItem(
                     id: "\(day.index)-departure-boundary",
                     timeText: "需在\(policy.clock(latestEndMinute))前",
                     title: isConflicted ? "返程前需要调整" : "离开游览区，前往返程枢纽",
                     detail: isConflicted
-                        ? "当前游览预计到\(policy.clock(currentMinute))；\(constraints.endNote ?? "需为接驳和提前进站留出时间")"
+                        ? "受“\(lastStopName)”影响，当前游览预计到\(policy.clock(currentMinute))；\(constraints.endNote ?? "需为接驳和提前进站留出时间")"
                         : (constraints.endNote ?? "已为接驳和提前进站留出时间"),
-                    placeID: nil,
-                    hasTimeConflict: isConflicted
+                    placeID: day.stops.last?.id,
+                    hasTimeConflict: isConflicted,
+                    conflictKind: isConflicted ? .missedDepartureCutoff : nil,
+                    suggestedAdjustment: suggestion
                 )
             )
         }

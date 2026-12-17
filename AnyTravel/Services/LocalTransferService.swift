@@ -4,7 +4,7 @@ import MapKit
 
 struct LocalTransferResult {
     var options: [LocalTransferOption]
-    var routesByOptionID: [LocalTransferOption.ID: MKRoute]
+    var routesByOptionID: [LocalTransferOption.ID: MKPolyline]
     var failedModes: [LocalTransferMode]
 }
 
@@ -78,25 +78,24 @@ struct LocalTransferService {
         let sourceCoordinate = direction == .outbound ? accessPoint.coordinate : accommodation.coordinate
         let destinationCoordinate = direction == .outbound ? accommodation.coordinate : accessPoint.coordinate
         var options: [LocalTransferOption] = []
-        var routes: [LocalTransferOption.ID: MKRoute] = [:]
+        var routes: [LocalTransferOption.ID: MKPolyline] = [:]
         var failedModes: [LocalTransferMode] = []
 
+        let router = MapRoutingService()
+        let source = TravelPlace(name: sourceName, address: "", coordinate: sourceCoordinate, interest: .culture)
+        let destination = TravelPlace(name: destinationName, address: "", coordinate: destinationCoordinate, interest: .culture)
         for mode in LocalTransferMode.allCases {
-            let request = MKDirections.Request()
-            request.source = mapItem(name: sourceName, coordinate: sourceCoordinate)
-            request.destination = mapItem(name: destinationName, coordinate: destinationCoordinate)
-            request.transportType = transportType(for: mode)
-            request.requestsAlternateRoutes = false
-            if mode == .publicTransit {
-                request.departureDate = max(referenceDate ?? .now, .now)
+            let travelMode: TravelMode = switch mode {
+            case .taxi: .driving
+            case .publicTransit: .transit
+            case .walking: .walking
             }
-
             do {
-                let response = try await MKDirections(request: request).calculate()
-                guard let route = response.routes.first else {
-                    failedModes.append(mode)
-                    continue
-                }
+                let route = try await router.route(
+                    from: source, to: destination, mode: travelMode,
+                    departure: direction == .outbound ? referenceDate : nil,
+                    arriveBy: direction == .returnTrip ? referenceDate : nil
+                )
                 let durationMinutes = max(Int((route.expectedTravelTime / 60).rounded()), 1)
                 let cost = policy.estimatedCost(
                     for: mode,
@@ -112,14 +111,15 @@ struct LocalTransferService {
                     durationMinutes: durationMinutes,
                     distanceMeters: route.distance,
                     estimatedCostCNY: cost,
+                    routeKind: route.source,
                     costNote: costNote(for: mode, travelers: travelers),
                     recommendationReasons: [
-                        "Apple Maps 路线约 \(route.distance.anyTravelDistanceText)",
+                        "\(route.source.title)约 \(route.distance.anyTravelDistanceText)",
                         timingReason(for: mode, referenceDate: referenceDate)
                     ]
                 )
                 options.append(option)
-                routes[option.id] = route
+                routes[option.id] = route.polyline
             } catch is CancellationError {
                 return LocalTransferResult(options: options, routesByOptionID: routes, failedModes: failedModes)
             } catch {
@@ -201,14 +201,6 @@ struct LocalTransferService {
         )
     }
 
-    private func transportType(for mode: LocalTransferMode) -> MKDirectionsTransportType {
-        switch mode {
-        case .publicTransit: .transit
-        case .taxi: .automobile
-        case .walking: .walking
-        }
-    }
-
     private func costNote(for mode: LocalTransferMode, travelers: Int) -> String {
         switch mode {
         case .publicTransit: "按 \(max(travelers, 1)) 人与里程估算，实际票制以当地为准"
@@ -235,17 +227,4 @@ struct LocalTransferService {
         return "时间、费用与换乘负担更均衡"
     }
 
-    private func mapItem(name: String, coordinate: Coordinate) -> MKMapItem {
-        let item: MKMapItem
-        if #available(iOS 26.0, *) {
-            item = MKMapItem(
-                location: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude),
-                address: nil
-            )
-        } else {
-            item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate.clLocationCoordinate))
-        }
-        item.name = name
-        return item
-    }
 }

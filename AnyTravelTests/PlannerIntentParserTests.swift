@@ -71,6 +71,41 @@ final class PlannerIntentParserTests: XCTestCase {
         XCTAssertFalse(parser.parse("天气怎么样").isRecognized)
     }
 
+    func testCityIsDistinctFromNamedStopsAndHotelCap() throws {
+        let intent = parser.parse("从广州出发，2027-03-03到2027-03-05，2人去潮州玩3天，高铁为主，想去广济桥和开元寺，酒店每晚不要超过600元，帮我规划。")
+        XCTAssertEqual(intent.destination, "潮州")
+        XCTAssertEqual(intent.origin, "广州")
+        XCTAssertEqual(intent.requestedPlaces, ["广济桥", "开元寺"])
+        XCTAssertEqual(intent.dayCount, 3)
+        XCTAssertEqual(intent.travelers, 2)
+        XCTAssertEqual(intent.accommodationMaxPrice, 600)
+        XCTAssertNil(intent.budgetPerPerson)
+        XCTAssertNil(intent.excludedPlaceTerm)
+        XCTAssertEqual(intent.longDistanceMode, .train)
+        XCTAssertEqual(Calendar.current.component(.year, from: try XCTUnwrap(intent.startDate)), 2027)
+    }
+
+    func testIndependentRequestShapesDoNotDependOnACityList() throws {
+        let intent = parser.parse("深圳到福冈玩三天，下周六出发，三个人，2间房，人均4500，想去大濠公园和福冈市博物馆，不要夜游")
+        XCTAssertEqual(intent.origin, "深圳")
+        XCTAssertEqual(intent.destination, "福冈")
+        XCTAssertEqual(intent.dayCount, 3)
+        XCTAssertEqual(intent.travelers, 3)
+        XCTAssertEqual(intent.rooms, 2)
+        XCTAssertEqual(intent.budgetPerPerson, 4500)
+        XCTAssertEqual(intent.requestedPlaces, ["大濠公园", "福冈市博物馆"])
+        XCTAssertEqual(intent.removedInterests, [.night])
+        XCTAssertTrue(intent.addedInterests.isSuperset(of: [.culture, .nature]))
+        XCTAssertEqual(Calendar.current.component(.weekday, from: try XCTUnwrap(intent.startDate)), 7)
+        XCTAssertEqual(parser.parse("北京两日游，想去颐和园和天坛公园").requestedPlaces, ["颐和园", "天坛公园"])
+        XCTAssertEqual(parser.parse("河内三日游").destination, "河内")
+        XCTAssertEqual(parser.addition("第二天加上太平山顶")?.name, "太平山顶")
+        XCTAssertEqual(parser.addition("把铃木大拙馆加入金泽到第三天")?.day, 2)
+        XCTAssertNil(parser.parse("日期改成2027-03-04到2027-03-06").destination)
+        XCTAssertNil(parser.parse("不想去博物馆").destination)
+        XCTAssertEqual(parser.parse("明天去南昌玩两天").destination, "南昌")
+    }
+
     func testParsesAnOpenTravelRequest() throws {
         let intent = parser.parse("从上海出发，两个人去苏州玩4天，5月2日到5月5日，优先高铁，酒店每晚不超过600元并按价格最低排序，帮我规划")
 

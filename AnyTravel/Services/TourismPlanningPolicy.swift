@@ -27,6 +27,11 @@ struct TourismPlanningPolicy {
         let contingencyRatio: Double
     }
 
+    struct KnownVenueSchedule: Equatable, Sendable {
+        var weeklyHours: String
+        var reservationRequired: Bool
+    }
+
     func rhythm(for pace: TripPace) -> DayRhythm {
         switch pace {
         case .relaxed:
@@ -65,7 +70,7 @@ struct TourismPlanningPolicy {
         }
     }
 
-    func visitMinutes(for place: TravelPlace, pace: TripPace) -> Int {
+    func visitMinutes(for place: TravelPlace, pace: TripPace, logistics: TripLogistics? = nil) -> Int {
         let base: Int = switch place.interest {
         case .gardens: 105
         case .culture: 120
@@ -80,7 +85,38 @@ struct TourismPlanningPolicy {
         case .full: 0.86
         }
         let primaryMultiplier = place.planningPriority == .primary ? 1.28 : 1
-        return roundedToFive(Int((Double(base) * multiplier * primaryMultiplier).rounded()))
+        let partyMultiplier = partySlowdownMultiplier(for: logistics)
+        return roundedToFive(Int((Double(base) * multiplier * primaryMultiplier * partyMultiplier).rounded()))
+    }
+
+    func partyExtraTransferBufferMinutes(for logistics: TripLogistics?) -> Int {
+        guard let logistics else { return 0 }
+        var extra = 0
+        if !logistics.effectiveChildrenAges.isEmpty {
+            extra += logistics.effectiveChildrenAges.contains(where: { $0 <= 6 }) ? 12 : 8
+        }
+        if logistics.effectiveSeniorTravelers > 0 {
+            extra += 8
+        }
+        if let mobility = logistics.mobilityNeed, mobility != .none {
+            extra += 8
+        }
+        return min(extra, 20)
+    }
+
+    private func partySlowdownMultiplier(for logistics: TripLogistics?) -> Double {
+        guard let logistics else { return 1 }
+        var factor = 1.0
+        if !logistics.effectiveChildrenAges.isEmpty {
+            factor += logistics.effectiveChildrenAges.contains(where: { $0 <= 6 }) ? 0.16 : 0.10
+        }
+        if logistics.effectiveSeniorTravelers > 0 {
+            factor += 0.08
+        }
+        if let mobility = logistics.mobilityNeed, mobility != .none {
+            factor += 0.08
+        }
+        return min(factor, 1.32)
     }
 
     func estimatedTravelMinutes(
@@ -113,10 +149,12 @@ struct TourismPlanningPolicy {
         for day: ItineraryDay,
         pace: TripPace,
         mode: TravelMode,
-        actualTravelMinutes: Int? = nil
+        actualTravelMinutes: Int? = nil,
+        logistics: TripLogistics? = nil
     ) -> Int {
-        let visits = day.stops.reduce(0) { $0 + visitMinutes(for: $1, pace: pace) }
-        let travel = actualTravelMinutes ?? estimatedTravelMinutes(for: day, mode: mode)
+        let visits = day.stops.reduce(0) { $0 + visitMinutes(for: $1, pace: pace, logistics: logistics) }
+        let partyTransferExtra = max(day.stops.count - 1, 0) * partyExtraTransferBufferMinutes(for: logistics)
+        let travel = (actualTravelMinutes ?? estimatedTravelMinutes(for: day, mode: mode)) + partyTransferExtra
         let meal = day.stops.contains(where: { $0.interest == .food })
             ? 0
             : rhythm(for: pace).lunchDurationMinutes
@@ -156,29 +194,51 @@ struct TourismPlanningPolicy {
         return remainder == 0 ? "约\(hours)小时" : "约\(hours)小时\(remainder)分钟"
     }
 
-    func primaryOpeningWindow(for place: TravelPlace, on date: Date? = nil) -> OpeningWindow? {
-        if case let .open(window) = openingState(for: place, on: date) { return window }
+    func primaryOpeningWindow(
+        for place: TravelPlace,
+        on date: Date? = nil,
+        timeZone: TimeZone = .current
+    ) -> OpeningWindow? {
+        if case let .open(window) = openingState(for: place, on: date, timeZone: timeZone) { return window }
         return nil
     }
 
-    func openingState(for place: TravelPlace, on date: Date?) -> OpeningState {
-        if let date, isKnownRegularClosure(place, on: date) {
-            return .normallyClosed("常规闭馆日，节假日安排请出发前复核")
+    func requiresAdvanceReservation(_ place: TravelPlace) -> Bool {
+        knownVenueSchedule(for: place)?.reservationRequired == true
+    }
+
+    func openingState(
+        for place: TravelPlace,
+        on date: Date?,
+        timeZone: TimeZone = .current
+    ) -> OpeningState {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
+        let explicitWeekly = place.openingHoursWeek?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitToday = place.openingHoursToday?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackKnown = (explicitWeekly?.isEmpty == false || explicitToday?.isEmpty == false)
+            ? nil
+            : knownVenueSchedule(for: place)
+        let weekly = (explicitWeekly?.isEmpty == false ? explicitWeekly : nil) ?? fallbackKnown?.weeklyHours
+
+        if let date, isKnownRegularClosure(place, on: date, calendar: calendar) {
+            return .normallyClosed("常规周一闭馆日，法定节假日安排请出发前复核")
         }
 
         if let date,
-           let weekly = place.openingHoursWeek?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let weekly,
            !weekly.isEmpty,
-           let segment = weeklySegment(in: weekly, for: date) {
+           let segment = weeklySegment(in: weekly, for: date, calendar: calendar) {
             if segment.range(of: #"off|closed|闭馆|休息|休业"#, options: [.regularExpression, .caseInsensitive]) != nil {
-                return .normallyClosed("开放资料显示该日休息，临时安排请复核")
+                return .normallyClosed("常规闭馆日，节假日或临时开放请出发前复核")
             }
             if let window = firstOpeningWindow(in: segment) { return .open(window) }
         }
 
         let text = date == nil
-            ? place.openingHoursToday ?? place.openingHoursWeek
-            : place.openingHoursWeek ?? place.openingHoursToday
+            ? (explicitToday?.isEmpty == false ? explicitToday : weekly)
+            : (weekly ?? explicitToday)
         guard let text, !text.isEmpty else { return .unknown }
         if let window = firstOpeningWindow(in: text) { return .open(window) }
         return .unknown
@@ -203,16 +263,16 @@ struct TourismPlanningPolicy {
         return OpeningWindow(startMinute: start, endMinute: end)
     }
 
-    private func weeklySegment(in text: String, for date: Date) -> String? {
+    private func weeklySegment(in text: String, for date: Date, calendar: Calendar) -> String? {
         let segments = text.components(separatedBy: CharacterSet(charactersIn: ";；\n"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        if let match = segments.first(where: { dayExpression($0, includes: date) }) { return match }
+        if let match = segments.first(where: { dayExpression($0, includes: date, calendar: calendar) }) { return match }
         return segments.count == 1 && !containsWeekdayExpression(segments[0]) ? segments[0] : nil
     }
 
-    private func dayExpression(_ segment: String, includes date: Date) -> Bool {
-        let weekday = Calendar.current.component(.weekday, from: date)
+    private func dayExpression(_ segment: String, includes date: Date, calendar: Calendar) -> Bool {
+        let weekday = calendar.component(.weekday, from: date)
         let englishDays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
         let chineseDays = ["日", "一", "二", "三", "四", "五", "六"]
 
@@ -244,11 +304,59 @@ struct TourismPlanningPolicy {
         start <= end ? (start...end).contains(value) : value >= start || value <= end
     }
 
-    private func isKnownRegularClosure(_ place: TravelPlace, on date: Date) -> Bool {
-        guard Calendar.current.component(.weekday, from: date) == 2 else { return false }
-        let names = ["故宫博物院", "中国国家博物馆", "国家博物馆", "苏州博物馆"]
+    private func isKnownRegularClosure(_ place: TravelPlace, on date: Date, calendar: Calendar) -> Bool {
+        guard calendar.component(.weekday, from: date) == 2 else { return false }
+        let names = [
+            "故宫博物院", "中国国家博物馆", "国家博物馆", "苏州博物馆",
+            "上海博物馆", "中国茶叶博物馆", "跨湖桥遗址", "浙江省博物馆"
+        ]
         return names.contains(where: place.name.contains)
     }
+
+    private func knownVenueSchedule(for place: TravelPlace) -> KnownVenueSchedule? {
+        for (keyword, schedule) in Self.domesticVenueCatalog where place.name.contains(keyword) {
+            return schedule
+        }
+        return nil
+    }
+
+    private static let domesticVenueCatalog: [(String, KnownVenueSchedule)] = [
+        // 北京
+        ("故宫博物院", .init(weeklyHours: "Mo off; Tu-Su 08:30-16:30", reservationRequired: true)),
+        ("国家博物馆", .init(weeklyHours: "Mo off; Tu-Su 09:00-17:00", reservationRequired: true)),
+        ("天安门广场", .init(weeklyHours: "05:00-22:00", reservationRequired: true)),
+        ("八达岭长城", .init(weeklyHours: "07:30-16:00", reservationRequired: true)),
+        ("颐和园", .init(weeklyHours: "06:30-19:00", reservationRequired: true)),
+        ("天坛", .init(weeklyHours: "06:30-21:00", reservationRequired: false)),
+        ("雍和宫", .init(weeklyHours: "09:00-16:30", reservationRequired: false)),
+        ("798艺术区", .init(weeklyHours: "10:00-18:00", reservationRequired: false)),
+        // 苏州
+        ("苏州博物馆", .init(weeklyHours: "Mo off; Tu-Su 09:00-17:00", reservationRequired: true)),
+        ("拙政园", .init(weeklyHours: "07:30-17:30", reservationRequired: true)),
+        ("留园", .init(weeklyHours: "07:30-17:00", reservationRequired: true)),
+        ("虎丘", .init(weeklyHours: "07:30-17:30", reservationRequired: false)),
+        ("寒山寺", .init(weeklyHours: "07:30-17:00", reservationRequired: false)),
+        ("西园戒幢律寺", .init(weeklyHours: "08:00-17:00", reservationRequired: false)),
+        // 杭州
+        ("灵隐寺", .init(weeklyHours: "07:00-17:30", reservationRequired: false)),
+        ("飞来峰", .init(weeklyHours: "07:00-17:30", reservationRequired: false)),
+        ("中国茶叶博物馆", .init(weeklyHours: "Mo off; Tu-Su 09:00-16:30", reservationRequired: true)),
+        ("跨湖桥遗址", .init(weeklyHours: "Mo off; Tu-Su 09:00-16:30", reservationRequired: false)),
+        ("西溪", .init(weeklyHours: "07:30-18:30", reservationRequired: false)),
+        ("雷峰塔", .init(weeklyHours: "08:00-20:00", reservationRequired: false)),
+        ("六和塔", .init(weeklyHours: "07:00-17:30", reservationRequired: false)),
+        ("净慈寺", .init(weeklyHours: "06:30-17:00", reservationRequired: false)),
+        // 上海
+        ("上海博物馆", .init(weeklyHours: "Mo off; Tu-Su 09:00-17:00", reservationRequired: true)),
+        ("豫园", .init(weeklyHours: "Mo off; Tu-Su 09:00-16:30", reservationRequired: false)),
+        ("东方明珠", .init(weeklyHours: "09:00-21:00", reservationRequired: false)),
+        ("東方明珠", .init(weeklyHours: "09:00-21:00", reservationRequired: false)),
+        ("上海迪士尼", .init(weeklyHours: "08:30-21:30", reservationRequired: true)),
+        ("玉佛寺", .init(weeklyHours: "08:00-16:30", reservationRequired: false)),
+        ("城隍庙", .init(weeklyHours: "08:30-16:30", reservationRequired: false)),
+        ("城隍廟", .init(weeklyHours: "08:30-16:30", reservationRequired: false)),
+        ("静安寺", .init(weeklyHours: "07:30-17:00", reservationRequired: false))
+    ]
 
     private func roundedToFive(_ value: Int) -> Int {
         max(Int((Double(value) / 5).rounded()) * 5, 5)
@@ -279,11 +387,21 @@ struct TourismDayConstraints: Equatable, Sendable {
     }
 }
 
+struct TourismDayConflict: Equatable, Sendable {
+    let stationTitle: String
+    let kind: ScheduleItem.ConflictKind
+    let reason: String
+    let suggestion: String
+}
+
 struct TourismDayAssessment: Equatable, Sendable {
     let title: String
     let detail: String
     let badges: [String]
     let isOverCapacity: Bool
+    var conflicts: [TourismDayConflict] = []
+
+    var hasConflicts: Bool { !conflicts.isEmpty }
 }
 
 struct TourismDayAssessmentService {
@@ -294,15 +412,21 @@ struct TourismDayAssessmentService {
         pace: TripPace,
         mode: TravelMode,
         actualTravelMinutes: Int? = nil,
-        constraints: TourismDayConstraints = .none
+        constraints: TourismDayConstraints = .none,
+        plannedDate: Date? = nil,
+        schedule: [ScheduleItem] = [],
+        logistics: TripLogistics? = nil,
+        timeZone: TimeZone = .current
     ) -> TourismDayAssessment {
-        let visitMinutes = day.stops.reduce(0) { $0 + policy.visitMinutes(for: $1, pace: pace) }
-        let travelMinutes = actualTravelMinutes ?? policy.estimatedTravelMinutes(for: day, mode: mode)
+        let visitMinutes = day.stops.reduce(0) { $0 + policy.visitMinutes(for: $1, pace: pace, logistics: logistics) }
+        let partyTransferExtra = max(day.stops.count - 1, 0) * policy.partyExtraTransferBufferMinutes(for: logistics)
+        let travelMinutes = (actualTravelMinutes ?? policy.estimatedTravelMinutes(for: day, mode: mode)) + partyTransferExtra
         let dayMinutes = policy.estimatedDayMinutes(
             for: day,
             pace: pace,
             mode: mode,
-            actualTravelMinutes: actualTravelMinutes
+            actualTravelMinutes: actualTravelMinutes,
+            logistics: logistics
         )
         let availableMinutes = policy.availableDayMinutes(
             for: day,
@@ -311,27 +435,66 @@ struct TourismDayAssessmentService {
         )
         let hasMealStop = day.stops.contains { $0.interest == .food }
         let hasNightStop = day.stops.contains { $0.interest == .night }
-        let knownOpeningHours = day.stops.filter { policy.primaryOpeningWindow(for: $0) != nil }.count
+        let knownOpeningHours = day.stops.filter {
+            if case .open = policy.openingState(for: $0, on: plannedDate, timeZone: timeZone) { return true }
+            return false
+        }.count
+        let reservationStops = day.stops.filter { policy.requiresAdvanceReservation($0) }.count
         let knownTicketPrices = day.stops.filter { $0.ticketQuote?.amountCNY != nil }.count
         let overCapacity = dayMinutes > availableMinutes
+
+        let conflicts: [TourismDayConflict] = schedule.compactMap { item in
+            guard item.hasTimeConflict, let kind = item.conflictKind else { return nil }
+            let station: String
+            if kind == .missedDepartureCutoff {
+                station = day.stops.last?.name ?? item.title
+            } else {
+                station = item.title
+            }
+            return TourismDayConflict(
+                stationTitle: station,
+                kind: kind,
+                reason: item.detail,
+                suggestion: item.suggestedAdjustment ?? "请调整当天顺序、减少一站或更换出行日期。"
+            )
+        }
 
         var badges = [
             "停留\(policy.durationText(visitMinutes))",
             travelMinutes > 0 ? "移动\(policy.durationText(travelMinutes))" : "少移动",
             hasMealStop ? "餐食已入线" : "午餐有留白"
         ]
+        if policy.partyExtraTransferBufferMinutes(for: logistics) > 0 { badges.append("亲子/慢行留余") }
         if hasNightStop { badges.append("夜游置后") }
         if knownOpeningHours > 0 { badges.append("\(knownOpeningHours)处营业时段") }
+        if reservationStops > 0 { badges.append("\(reservationStops)处需预约") }
         if knownTicketPrices > 0 { badges.append("\(knownTicketPrices)处门票价") }
         if constraints.earliestStartMinute != nil { badges.append("抵达日减负") }
         if constraints.latestEndMinute != nil { badges.append("返程留余量") }
+        if !conflicts.isEmpty { badges.insert("\(conflicts.count)处时段冲突", at: 0) }
+
+        if let primaryConflict = conflicts.first {
+            let extraCount = conflicts.count > 1 ? "（另有\(conflicts.count - 1)处冲突）" : ""
+            return TourismDayAssessment(
+                title: "需调整：\(primaryConflict.stationTitle)\(extraCount)",
+                detail: primaryConflict.suggestion,
+                badges: badges,
+                isOverCapacity: overCapacity || !conflicts.isEmpty,
+                conflicts: conflicts
+            )
+        }
 
         let arrangement = hasNightStop
             ? "相近地点被放在同一天，夜间体验留到天色落下之后。"
             : "相近地点被放在同一天，并为移动、用餐和临时停留留出余量。"
-        let capacity = overCapacity
-            ? "按当前节奏估算偏满，建议减一站或增加一天。"
-            : "预计可在当天舒适时段内完成。"
+        let capacity: String
+        if overCapacity, let lastStop = day.stops.last {
+            capacity = "按当前节奏估算偏满（受“\(lastStop.name)”等站点总时长影响），建议将“\(lastStop.name)”移到次日、减一站或增加一天。"
+        } else if overCapacity {
+            capacity = "按当前节奏估算偏满，建议减一站或增加一天。"
+        } else {
+            capacity = "预计可在当天舒适时段内完成。"
+        }
         let boundaryNote: String
         if constraints.earliestStartMinute != nil, constraints.latestEndMinute != nil {
             boundaryNote = "已扣除抵达安顿与返程进站所需时间。"
@@ -343,13 +506,14 @@ struct TourismDayAssessmentService {
             boundaryNote = ""
         }
         let openingNote = knownOpeningHours > 0
-            ? "已纳入可读取的今日营业时段，临时闭馆与预约仍需复核。"
+            ? "已纳入已知营业时段\(reservationStops > 0 ? "与实名预约提醒" : "")，临时闭馆仍需复核。"
             : "开放、闭馆与预约请在出发前复核。"
         return TourismDayAssessment(
             title: overCapacity ? "这一天仍有些拥挤" : "这一天为何这样展开",
             detail: arrangement + capacity + boundaryNote + openingNote,
             badges: badges,
-            isOverCapacity: overCapacity
+            isOverCapacity: overCapacity,
+            conflicts: []
         )
     }
 }

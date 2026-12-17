@@ -8,7 +8,8 @@ struct RoutePlanner {
     func orderPlaces(
         _ places: [TravelPlace],
         from center: Coordinate,
-        draft: TripDraft
+        draft: TripDraft,
+        timeZone: TimeZone = .current
     ) -> [ItineraryDay] {
         let uniquePlaces = deduplicatedPlaces(places)
         guard !uniquePlaces.isEmpty else { return [] }
@@ -18,15 +19,13 @@ struct RoutePlanner {
                 distance(from: center, to: centroid(of: $0))
                     < distance(from: center, to: centroid(of: $1))
             }
-        groups = avoidingRegularClosures(groups, draft: draft)
+        groups = avoidingRegularClosures(groups, draft: draft, timeZone: timeZone)
 
         return groups.enumerated().map { dayIndex, group in
-            let date = draft.logistics.startDate.flatMap {
-                Calendar.current.date(byAdding: .day, value: dayIndex, to: $0)
-            }
+            let date = draft.logistics.visitDay(dayIndex, in: timeZone)
             return ItineraryDay(
                 index: dayIndex,
-                stops: orderWithinDay(group, from: centroid(of: group), on: date)
+                stops: orderWithinDay(group, from: centroid(of: group), on: date, timeZone: timeZone)
             )
         }
     }
@@ -46,70 +45,30 @@ struct RoutePlanner {
     }
 
     func buildRoutes(
-        for day: ItineraryDay,
-        mode: TravelMode
+        for day: ItineraryDay, mode: TravelMode,
+        departure: ((UUID) -> Date?)? = nil,
+        onLeg: ((PlannedLeg) -> Void)? = nil
     ) async throws -> RouteBuildResult {
-        guard day.stops.count > 1 else {
-            return RouteBuildResult(legs: [], failedSegments: 0)
-        }
-
         var legs: [PlannedLeg] = []
-        var failedSegments = 0
-
-        for pairIndex in 0..<(day.stops.count - 1) {
+        var failures = 0
+        let router = MapRoutingService()
+        for (source, destination) in zip(day.stops, day.stops.dropFirst()) {
             try Task.checkCancellation()
-            let source = day.stops[pairIndex]
-            let destination = day.stops[pairIndex + 1]
-            let request = MKDirections.Request()
-            request.source = mapItem(for: source)
-            request.destination = mapItem(for: destination)
-            request.transportType = mode.mapKitType
-            request.requestsAlternateRoutes = false
-            if mode == .transit {
-                request.departureDate = .now
-            }
-
             do {
-                let response = try await MKDirections(request: request).calculate()
-                guard let route = response.routes.first else {
-                    failedSegments += 1
-                    continue
-                }
-                legs.append(
-                    PlannedLeg(
-                        dayIndex: day.index,
-                        sourceID: source.id,
-                        destinationID: destination.id,
-                        route: route
-                    )
+                let route = try await router.route(
+                    from: source, to: destination, mode: mode, departure: departure?(source.id)
                 )
-            } catch is CancellationError {
-                throw CancellationError()
+                try Task.checkCancellation()
+                let leg = PlannedLeg(dayIndex: day.index, sourceID: source.id, destinationID: destination.id, route: route)
+                legs.append(leg)
+                onLeg?(leg)
             } catch {
-                failedSegments += 1
+                try Task.checkCancellation()
+                failures += 1
             }
         }
-
-        if legs.isEmpty, day.stops.count > 1 {
-            throw PlanningError.routeUnavailable
-        }
-
-        return RouteBuildResult(legs: legs, failedSegments: failedSegments)
-    }
-
-    private func mapItem(for place: TravelPlace) -> MKMapItem {
-        let coordinate = place.coordinate.clLocationCoordinate
-        let item: MKMapItem
-        if #available(iOS 26.0, *) {
-            item = MKMapItem(
-                location: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude),
-                address: nil
-            )
-        } else {
-            item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
-        }
-        item.name = place.name
-        return item
+        if legs.isEmpty && failures > 0 { throw PlanningError.routeUnavailable }
+        return RouteBuildResult(legs: legs, failedSegments: failures)
     }
 
     private func distance(from source: Coordinate, to destination: Coordinate) -> CLLocationDistance {
@@ -196,7 +155,8 @@ struct RoutePlanner {
     private func orderWithinDay(
         _ places: [TravelPlace],
         from start: Coordinate,
-        on date: Date?
+        on date: Date?,
+        timeZone: TimeZone = .current
     ) -> [TravelPlace] {
         var ordinary = places.filter { $0.interest != .food && $0.interest != .night }
         var foods = places.filter { $0.interest == .food }
@@ -205,7 +165,7 @@ struct RoutePlanner {
         var cursor = start
 
         if !ordinary.isEmpty {
-            let first = removeNearest(from: cursor, in: &ordinary, on: date)
+            let first = removeNearest(from: cursor, in: &ordinary, on: date, timeZone: timeZone)
             ordered.append(first)
             cursor = first.coordinate
         }
@@ -213,38 +173,52 @@ struct RoutePlanner {
         // A food stop after the first main visit naturally becomes lunch and
         // prevents a duplicate generic meal break in the timeline.
         if !foods.isEmpty {
-            let meal = removeNearest(from: cursor, in: &foods, on: date)
+            let meal = removeNearest(from: cursor, in: &foods, on: date, timeZone: timeZone)
             ordered.append(meal)
             cursor = meal.coordinate
         }
 
         while !ordinary.isEmpty {
-            let next = removeNearest(from: cursor, in: &ordinary, on: date)
+            let next = removeNearest(from: cursor, in: &ordinary, on: date, timeZone: timeZone)
             ordered.append(next)
             cursor = next.coordinate
         }
         while !foods.isEmpty {
-            let next = removeNearest(from: cursor, in: &foods, on: date)
+            let next = removeNearest(from: cursor, in: &foods, on: date, timeZone: timeZone)
             ordered.append(next)
             cursor = next.coordinate
         }
         while !nights.isEmpty {
-            let next = removeNearest(from: cursor, in: &nights, on: date)
+            let next = removeNearest(from: cursor, in: &nights, on: date, timeZone: timeZone)
             ordered.append(next)
             cursor = next.coordinate
         }
-        return refineOrder(ordered, on: date)
+        return refineOrder(ordered, on: date, timeZone: timeZone)
     }
 
     /// Swift adaptation of AaronShawn/trip-optimizer, scripts/trip_opt.py
     /// (_two_opt, 53f8152112). See trip-optimizer-LICENSE.txt in the app bundle.
     /// Keep the original first stop. Never reorder across a meal, night activity
     /// or a known opening restriction. Only used for automatically generated days.
-    func refineOrder(_ stops: [TravelPlace], on date: Date?) -> [TravelPlace] {
+    func refineOrder(
+        _ stops: [TravelPlace],
+        on date: Date?,
+        timeZone: TimeZone = .current
+    ) -> [TravelPlace] {
         guard (3...20).contains(stops.count) else { return stops }
-        let movable = stops.map {
-            $0.interest != .food && $0.interest != .night
-                && policy.openingState(for: $0, on: date) == .unknown
+        let movable = stops.map { stop in
+            guard stop.interest != .food, stop.interest != .night else { return false }
+            switch policy.openingState(for: stop, on: date, timeZone: timeZone) {
+            case .unknown:
+                return true
+            case let .open(window):
+                // Broad daytime windows (open by 09:00 and open until >= 17:00) can
+                // safely participate in 2-opt detour reduction; narrow reservation
+                // or early-closing windows stay anchored.
+                return window.startMinute <= 9 * 60 && window.endMinute >= 17 * 60
+            case .normallyClosed:
+                return false
+            }
         }
         let matrix = stops.map { source in
             stops.map { distance(from: source.coordinate, to: $0.coordinate) }
@@ -277,44 +251,56 @@ struct RoutePlanner {
     private func removeNearest(
         from coordinate: Coordinate,
         in places: inout [TravelPlace],
-        on date: Date?
+        on date: Date?,
+        timeZone: TimeZone
     ) -> TravelPlace {
         let index = places.indices.min {
-            nextStopCost(places[$0], from: coordinate, on: date)
-                < nextStopCost(places[$1], from: coordinate, on: date)
+            nextStopCost(places[$0], from: coordinate, on: date, timeZone: timeZone)
+                < nextStopCost(places[$1], from: coordinate, on: date, timeZone: timeZone)
         } ?? places.startIndex
         return places.remove(at: index)
     }
 
-    private func nextStopCost(_ place: TravelPlace, from coordinate: Coordinate, on date: Date?) -> Double {
+    private func nextStopCost(
+        _ place: TravelPlace,
+        from coordinate: Coordinate,
+        on date: Date?,
+        timeZone: TimeZone
+    ) -> Double {
         let spatial = distance(from: coordinate, to: place.coordinate)
-        if case .normallyClosed = policy.openingState(for: place, on: date) { return spatial + 100_000 }
-        guard let window = policy.primaryOpeningWindow(for: place, on: date) else { return spatial + 1_800 }
-        // A venue closing earlier may move ahead of a slightly nearer venue.
-        // The penalty is deliberately bounded so geography still dominates.
-        let minutesAfterFive = max(window.endMinute - 17 * 60, 0)
-        return spatial + Double(min(minutesAfterFive * 8, 3_600))
+        if case .normallyClosed = policy.openingState(for: place, on: date, timeZone: timeZone) {
+            return spatial + 100_000
+        }
+        guard let window = policy.primaryOpeningWindow(for: place, on: date, timeZone: timeZone) else {
+            return spatial + 1_800
+        }
+        // A venue closing earlier (e.g. 16:30) moves ahead of a slightly nearer venue.
+        let minutesAfterHalfPastFour = max(window.endMinute - (16 * 60 + 30), 0)
+        return spatial + Double(min(minutesAfterHalfPastFour * 10, 3_600))
     }
 
     private func avoidingRegularClosures(
         _ groups: [[TravelPlace]],
-        draft: TripDraft
+        draft: TripDraft,
+        timeZone: TimeZone
     ) -> [[TravelPlace]] {
-        guard let startDate = draft.logistics.startDate, groups.count > 1 else { return groups }
+        guard let startDate = draft.logistics.visitDay(0, in: timeZone), groups.count > 1 else { return groups }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
         var result = groups
         for dayIndex in result.indices {
-            guard let currentDate = Calendar.current.date(byAdding: .day, value: dayIndex, to: startDate) else { continue }
+            guard let currentDate = calendar.date(byAdding: .day, value: dayIndex, to: startDate) else { continue }
             for stopIndex in result[dayIndex].indices {
                 let closedPlace = result[dayIndex][stopIndex]
-                guard case .normallyClosed = policy.openingState(for: closedPlace, on: currentDate) else { continue }
+                guard case .normallyClosed = policy.openingState(for: closedPlace, on: currentDate, timeZone: timeZone) else { continue }
 
                 var bestSwap: (day: Int, stop: Int, cost: Double)?
                 for otherDay in result.indices where otherDay != dayIndex {
-                    guard let otherDate = Calendar.current.date(byAdding: .day, value: otherDay, to: startDate),
-                          !isClosed(closedPlace, on: otherDate) else { continue }
+                    guard let otherDate = calendar.date(byAdding: .day, value: otherDay, to: startDate),
+                          !isClosed(closedPlace, on: otherDate, timeZone: timeZone) else { continue }
                     for otherStop in result[otherDay].indices {
                         let replacement = result[otherDay][otherStop]
-                        guard !isClosed(replacement, on: currentDate) else { continue }
+                        guard !isClosed(replacement, on: currentDate, timeZone: timeZone) else { continue }
                         let interestPenalty = replacement.interest == closedPlace.interest ? 0.0 : 4_000.0
                         let cost = distance(from: replacement.coordinate, to: centroid(of: result[dayIndex]))
                             + distance(from: closedPlace.coordinate, to: centroid(of: result[otherDay]))
@@ -333,8 +319,8 @@ struct RoutePlanner {
         return result
     }
 
-    private func isClosed(_ place: TravelPlace, on date: Date) -> Bool {
-        if case .normallyClosed = policy.openingState(for: place, on: date) { return true }
+    private func isClosed(_ place: TravelPlace, on date: Date, timeZone: TimeZone) -> Bool {
+        if case .normallyClosed = policy.openingState(for: place, on: date, timeZone: timeZone) { return true }
         return false
     }
 

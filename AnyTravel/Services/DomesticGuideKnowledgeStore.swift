@@ -24,13 +24,15 @@ struct DomesticGuideKnowledgeStore {
     func resolveDestination(_ query: String) -> DestinationResolution? {
         guard let city = city(matching: query), let coordinate = city.coord else { return nil }
         let center = Coordinate(latitude: coordinate.lat, longitude: coordinate.lng)
+        let tz = Self.timeZone(for: city.city, country: city.country)
         return DestinationResolution(
             title: city.city,
             coordinate: center,
             region: MKCoordinateRegion(
                 center: center.clLocationCoordinate,
                 span: MKCoordinateSpan(latitudeDelta: 0.34, longitudeDelta: 0.34)
-            )
+            ),
+            timeZone: tz
         )
     }
 
@@ -72,6 +74,37 @@ struct DomesticGuideKnowledgeStore {
         }
     }
 
+    static func timeZone(for city: String, country: String?) -> TimeZone {
+        let normalized = normalizedCity(city)
+        if country == "中国" {
+            return TimeZone(identifier: "Asia/Shanghai") ?? .current
+        }
+        let cityZones: [String: String] = [
+            "东京": "Asia/Tokyo", "大阪": "Asia/Tokyo", "京都": "Asia/Tokyo",
+            "首尔": "Asia/Seoul", "釜山": "Asia/Seoul",
+            "新加坡": "Asia/Singapore", "吉隆坡": "Asia/Kuala_Lumpur", "槟城": "Asia/Kuala_Lumpur",
+            "胡志明市": "Asia/Ho_Chi_Minh", "胡志明": "Asia/Ho_Chi_Minh", "河内": "Asia/Ho_Chi_Minh",
+            "岘港": "Asia/Ho_Chi_Minh", "普吉": "Asia/Bangkok", "普吉岛": "Asia/Bangkok",
+            "札幌": "Asia/Tokyo", "冲绳": "Asia/Tokyo", "名古屋": "Asia/Tokyo", "福冈": "Asia/Tokyo",
+            "巴厘岛": "Asia/Makassar", "马尼拉": "Asia/Manila", "济州": "Asia/Seoul",
+            "曼谷": "Asia/Bangkok", "清迈": "Asia/Bangkok",
+            "伦敦": "Europe/London",
+            "巴黎": "Europe/Paris", "阿姆斯特丹": "Europe/Amsterdam",
+            "罗马": "Europe/Rome", "佛罗伦萨": "Europe/Rome", "威尼斯": "Europe/Rome",
+            "马德里": "Europe/Madrid", "巴塞罗那": "Europe/Madrid",
+            "维也纳": "Europe/Vienna", "苏黎世": "Europe/Zurich", "布拉格": "Europe/Prague",
+            "纽约": "America/New_York", "多伦多": "America/Toronto",
+            "旧金山": "America/Los_Angeles", "洛杉矶": "America/Los_Angeles",
+            "拉斯维加斯": "America/Los_Angeles", "温哥华": "America/Vancouver",
+            "悉尼": "Australia/Sydney", "墨尔本": "Australia/Melbourne",
+            "奥克兰": "Pacific/Auckland", "皇后镇": "Pacific/Auckland"
+        ]
+        if let identifier = cityZones[normalized], let tz = TimeZone(identifier: identifier) {
+            return tz
+        }
+        return .current
+    }
+
     private static func normalizedCity(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
@@ -89,6 +122,7 @@ private struct GuideDocument: Decodable {
 
 private struct GuideCity: Decodable {
     let city: String
+    let country: String?
     let coord: GuideCoordinate?
     let places: [GuidePlace]
 }

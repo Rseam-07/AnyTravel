@@ -47,9 +47,9 @@ struct AttractionSelectionView: View {
     private var loadingView: some View {
         VStack(spacing: 18) {
             TravelLoadingGlyph()
-            Text("正在翻阅这座城的热门去处")
+            Text("正在搜索附近的去处")
                 .font(.headline)
-            Text("同时检索热门景点、必去地标与偏好分类，再按线上名次、评分和空间分布去重排序。")
+            Text("按你的偏好查询地图，核对地点与距离。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -100,12 +100,16 @@ struct AttractionSelectionView: View {
 
     private var introduction: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("\(model.attractionCandidates.count) 处去处，已由热门到小众排好")
+            Text("\(model.attractionCandidates.count) 处在线搜索结果")
                 .font(.title3.bold())
-            Text("勾选的地方会成为主游览点并留出更长停留；选得少会顺路补齐，全部跳过则由 AnyTravel 依热度与距离安排。")
+            Text("勾选想去的地方，行程会为它们多留些时间。其余地点根据偏好与距离安排。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if model.attractionCandidates.contains(where: { $0.source.contains("OpenStreetMap") }) {
+                Link("© OpenStreetMap contributors", destination: URL(string: "https://www.openstreetmap.org/copyright")!)
+                    .font(.caption)
+            }
             HStack(spacing: 8) {
                 Label("建议约 \(model.suggestedAttractionCount) 处", systemImage: "leaf")
                 if !model.selectedAttractionIDs.isEmpty {

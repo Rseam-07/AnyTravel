@@ -34,6 +34,53 @@ final class TravelAssistantClientTests: XCTestCase {
         XCTAssertFalse(model.isAssistantResponding)
     }
 
+    func testFailedRequestCannotApplyLocalFallbackOverManualEdit() async throws {
+        AssistantURLProtocol.requestHandler = { _ in
+            Thread.sleep(forTimeInterval: 0.18)
+            throw URLError(.notConnectedToInternet)
+        }
+        let (model, days) = try makePlannerModel()
+        model.adjustmentText = "酒店每晚不超过500元"
+        let request = Task { await model.applyAdjustment() }
+        try await waitUntilResponding(model)
+        model.toggleVisitLock(days[0].stops[0], in: 0)
+        model.adjustmentText = "改成地铁优先"
+        await request.value
+        XCTAssertTrue(model.isVisitLocked(days[0].stops[0]))
+        XCTAssertNil(model.accommodationMaxNightlyPrice)
+        XCTAssertEqual(model.adjustmentText, "改成地铁优先")
+        XCTAssertTrue(model.noticeMessage?.contains("没有套用") == true)
+    }
+
+    func testFailedRequestKeepsTextTypedWhileWaitingAndAppliesUnchangedPlan() async throws {
+        AssistantURLProtocol.requestHandler = { _ in
+            Thread.sleep(forTimeInterval: 0.18)
+            throw URLError(.timedOut)
+        }
+        let (model, _) = try makePlannerModel()
+        model.adjustmentText = "酒店每晚不超过500元"
+        let request = Task { await model.applyAdjustment() }
+        try await waitUntilResponding(model)
+        model.adjustmentText = "去掉留园"
+        await request.value
+        XCTAssertEqual(model.accommodationMaxNightlyPrice, 500)
+        XCTAssertEqual(model.adjustmentText, "去掉留园")
+    }
+
+    func testResetDoesNotRestoreAnOldSentence() async throws {
+        AssistantURLProtocol.requestHandler = Self.delayedRoomCapReply
+        let (model, _) = try makePlannerModel()
+        model.adjustmentText = "酒店每晚不超过500元"
+        let request = Task { await model.applyAdjustment() }
+        try await waitUntilResponding(model)
+        model.reset()
+        await request.value
+        XCTAssertNil(model.assistantReply)
+        XCTAssertNil(model.noticeMessage)
+        XCTAssertEqual(model.adjustmentText, "")
+        XCTAssertFalse(model.isAssistantResponding)
+    }
+
     func testReplyAppliesWhenPlanIsUnchangedWhileWaiting() async throws {
         AssistantURLProtocol.requestHandler = Self.delayedRoomCapReply
         let (model, days) = try makePlannerModel()

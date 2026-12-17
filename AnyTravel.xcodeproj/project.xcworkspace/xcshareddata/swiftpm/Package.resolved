@@ -1,5 +1,5 @@
 {
-  "originHash" : "c3c6f43810eeafb7e206de2556a5c09b59e2cb0ea3619d2ce763f96a20fc6fa2",
+  "originHash" : "7583577e8c5ccab48c48e1ba2972df91f0b19519c61d23c6869f15f8af4e1889",
   "pins" : [
     {
       "identity" : "libxlsxwriter",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "282500e0b792d2f8d26d21e75c077ee9a102db60",
         "version" : "1.2.5"
+      }
+    },
+    {
+      "identity" : "polyline",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/raphaelmor/Polyline.git",
+      "state" : {
+        "revision" : "353f80378dcd8f17eefe8550090c6b1ae3c9da23",
+        "version" : "5.1.0"
       }
     }
   ],

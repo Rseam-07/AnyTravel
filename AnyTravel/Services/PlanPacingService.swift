@@ -40,7 +40,8 @@ struct PlanPacingService {
         failedSegmentsByDay: [Int: Int] = [:],
         pace: TripPace,
         mode: TravelMode = .walking,
-        constraintsByDay: [Int: TourismDayConstraints] = [:]
+        constraintsByDay: [Int: TourismDayConstraints] = [:],
+        logistics: TripLogistics? = nil
     ) -> PlanPacingAssessment {
         let orderedDays = days.sorted { $0.index < $1.index }
         let totalStops = orderedDays.reduce(0) { $0 + $1.stops.count }
@@ -51,7 +52,8 @@ struct PlanPacingService {
                     for: day,
                     pace: pace,
                     mode: mode,
-                    actualTravelMinutes: travelMinutesByDay[day.index]
+                    actualTravelMinutes: travelMinutesByDay[day.index],
+                    logistics: logistics
                 )
             )
         })
@@ -72,10 +74,12 @@ struct PlanPacingService {
 
         let minimumRelaxedDays = Int(ceil(Double(totalStops) / Double(comfortableStopsPerDay)))
         let totalVisitMinutes = orderedDays.flatMap(\.stops).reduce(0) {
-            $0 + policy.visitMinutes(for: $1, pace: .relaxed)
+            $0 + policy.visitMinutes(for: $1, pace: .relaxed, logistics: logistics)
         }
+        let partyTransferExtra = policy.partyExtraTransferBufferMinutes(for: logistics)
         let totalKnownTravel = orderedDays.reduce(0) { total, day in
-            total + (travelMinutesByDay[day.index] ?? policy.estimatedTravelMinutes(for: day, mode: mode))
+            let extra = max(day.stops.count - 1, 0) * partyTransferExtra
+            return total + (travelMinutesByDay[day.index] ?? policy.estimatedTravelMinutes(for: day, mode: mode)) + extra
         }
         let relaxedRhythm = policy.rhythm(for: .relaxed)
         let relaxedActivityWindow = relaxedRhythm.daytimeEndMinute
@@ -175,7 +179,8 @@ struct PlanPacingService {
         failedSegmentsByDay: [Int: Int] = [:],
         pace: TripPace,
         mode: TravelMode = .walking,
-        constraintsByDay: [Int: TourismDayConstraints] = [:]
+        constraintsByDay: [Int: TourismDayConstraints] = [:],
+        logistics: TripLogistics? = nil
     ) -> RelaxedItineraryResult {
         let orderedDays = days.sorted { $0.index < $1.index }
         let stops = orderedDays.flatMap(\.stops)
@@ -187,7 +192,8 @@ struct PlanPacingService {
             failedSegmentsByDay: failedSegmentsByDay,
             pace: pace,
             mode: mode,
-            constraintsByDay: constraintsByDay
+            constraintsByDay: constraintsByDay,
+            logistics: logistics
         )
         let targetDayCount = assessment.suggestedDayCount
         let alreadyComfortable = orderedDays.allSatisfy { $0.stops.count <= comfortableStopsPerDay }

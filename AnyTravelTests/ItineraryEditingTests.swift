@@ -307,7 +307,16 @@ final class ItineraryEditingTests: XCTestCase {
         XCTAssertEqual(model.itineraryDays, days)
         XCTAssertTrue(model.noticeMessage?.contains("已锁定") == true)
 
-        // 5. Unique replacement from guide knowledge succeeds and undoes cleanly
+        // 5a. Under walking mode + relaxed 10:00 start, distant Hanshan Temple (~5.5 km from Suzhou Museum)
+        //     exceeds its 17:00 closing time — conflict check protects the plan and explains why!
+        model.adjustmentText = "把第二天的虎丘换成寒山寺，拙政园时间不动"
+        await model.applyAdjustment()
+        XCTAssertEqual(model.itineraryDays, days)
+        XCTAssertTrue(model.noticeMessage?.contains("寒山寺") == true)
+        XCTAssertTrue(model.noticeMessage?.contains("17:00") == true)
+
+        // 5b. With transit mode, Hanshan Temple fits cleanly within 07:30–17:00 and undoes in one step
+        model.draft.travelMode = .transit
         model.adjustmentText = "把第二天的虎丘换成寒山寺，拙政园时间不动"
         await model.applyAdjustment()
         XCTAssertEqual(model.itineraryDays[1].stops.map(\.name), ["苏州博物馆", "寒山寺"])
@@ -325,6 +334,10 @@ final class ItineraryEditingTests: XCTestCase {
             .appendingPathComponent("AnyTravel-ItineraryEditingTests-\(UUID().uuidString).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: fileURL) }
         return PlannerViewModel(
+            searchService: MapSearchService(placeLookup: { text, city, _ in
+                // Exercise ambiguity, locks and timing without relying on a live map provider.
+                DomesticGuideKnowledgeStore.shared.places(for: city.title).filter { $0.name.contains(text) }
+            }),
             preferencesStore: PlannerPreferencesStore(defaults: defaults),
             tripStore: TripStore(fileURL: fileURL)
         )

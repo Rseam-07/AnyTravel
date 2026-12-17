@@ -57,7 +57,7 @@ struct AMapPlaceClient {
         let payload = AMapPlaceRequest(keywords: keywords, city: city, limit: min(max(limit, 1), 20))
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
-        request.timeoutInterval = 18
+        request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.httpBody = try JSONEncoder().encode(payload)
 
@@ -74,12 +74,21 @@ struct AMapPlaceClient {
             )
         }
         guard let decoded = try? JSONDecoder.anyTravelAMap.decode(AMapPlaceResponse.self, from: data),
-              decoded.sourceCRS == "GCJ-02",
               decoded.outputCRS.hasPrefix("WGS84") else {
+            throw AMapPlaceClientError.invalidResponse
+        }
+        let label: String
+        switch (decoded.sourceCRS, decoded.source) {
+        case ("WGS84", "OpenStreetMap · Nominatim") where decoded.outputCRS == "WGS84":
+            label = "© OpenStreetMap contributors"
+        case ("GCJ-02", let name) where name.lowercased().contains("amap") || name.contains("高德"):
+            label = "高德地图 · Web服务"
+        default:
             throw AMapPlaceClientError.invalidResponse
         }
         return decoded.places.compactMap { place in
             guard !place.name.isEmpty,
+                  place.sourceCoordinateSystem == nil || place.sourceCoordinateSystem == decoded.sourceCRS,
                   (-90...90).contains(place.coordinate.latitude),
                   (-180...180).contains(place.coordinate.longitude) else { return nil }
             return TravelPlace(
@@ -87,7 +96,8 @@ struct AMapPlaceClient {
                 address: place.address,
                 coordinate: place.coordinate,
                 interest: interest,
-                source: "高德地图 · Web服务",
+                source: label,
+                retrievedAt: decoded.capturedAt,
                 openingHoursToday: place.openingHoursToday,
                 openingHoursWeek: place.openingHoursWeek,
                 popularity: AttractionPopularity(
@@ -119,7 +129,7 @@ struct AMapPlaceClient {
         ]
         guard let endpoint = components.url else { throw AMapPlaceClientError.invalidResponse }
         var request = URLRequest(url: endpoint)
-        request.timeoutInterval = 18
+        request.timeoutInterval = 8
         let data: Data
         let response: URLResponse
         do { (data, response) = try await session.data(for: request) }
@@ -150,6 +160,7 @@ struct AMapPlaceClient {
                 coordinate: coordinate,
                 interest: interest,
                 source: "高德地图 · Web服务直连",
+                retrievedAt: .now,
                 openingHoursToday: poi.business?.openingHoursToday,
                 openingHoursWeek: poi.business?.openingHoursWeek,
                 popularity: AttractionPopularity(
@@ -161,9 +172,43 @@ struct AMapPlaceClient {
         }
     }
 
+    func geocode(_ name: String) async throws -> Coordinate? {
+        let service = configuredBaseURL() ?? TravelAssistantClient.normalizedBaseURL(
+            EmbeddedServiceConfiguration.serviceURL, allowLocalHTTP: false
+        )
+        guard let service else { return nil }
+        var request = URLRequest(url: service.appendingPathComponent("v1/places/geocode"), timeoutInterval: 7)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["query": name, "limit": 4])
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        struct Result: Decodable {
+            struct Entry: Decodable {
+                var latitude: Double
+                var longitude: Double
+                var type: String?
+                var addresstype: String?
+            }
+            var places: [Entry]
+        }
+        let entries = try JSONDecoder().decode(Result.self, from: data).places
+        let allowed = ["city", "town", "county", "municipality", "state", "province", "administrative", "island", "village"]
+        guard let match = entries.first(where: {
+            (allowed.contains($0.addresstype ?? "") || allowed.contains($0.type ?? ""))
+                && (-90...90).contains($0.latitude) && (-180...180).contains($0.longitude)
+        }) else { return nil }
+        return Coordinate(latitude: match.latitude, longitude: match.longitude)
+    }
+
     private func configuredBaseURL() -> URL? {
-        let value = defaults.string(forKey: PricingBackendClient.serviceURLDefaultsKey) ?? ""
-        return TravelAssistantClient.normalizedBaseURL(value, allowLocalHTTP: true)
+        let override = defaults.string(forKey: PricingBackendClient.serviceURLDefaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if override.isEmpty, !directAPIKey().isEmpty { return nil }
+        return TravelAssistantClient.normalizedBaseURL(
+            override.isEmpty ? EmbeddedServiceConfiguration.serviceURL : override, allowLocalHTTP: true
+        )
     }
 }
 
@@ -194,6 +239,7 @@ private struct AMapPlaceResponse: Decodable {
         var name: String
         var address: String
         var coordinate: Coordinate
+        var sourceCoordinateSystem: String?
         var openingHoursToday: String?
         var openingHoursWeek: String?
         var rating: Double?

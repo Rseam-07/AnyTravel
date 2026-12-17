@@ -49,6 +49,61 @@ final class LivePricingSmokeTests: XCTestCase {
         XCTAssertTrue(trains.contains { $0.quotes.contains { $0.kind == .live && $0.amountCNY != nil } })
     }
 
+    func testRouteAnyDayReturnsDirectFaresForTwo() async throws {
+        try requireLiveRun()
+        let start = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 7, to: .now))
+        let result = try await LiveFlightSearch().search(
+            .routeAnyDay, origin: "宁波", destination: "天津",
+            logistics: TripLogistics(origin: "宁波", startDate: start, travelers: 2)
+        )
+        let quotes = result.value.flatMap(\.quotes)
+        print("RouteAnyDay NGB–TSN", quotes.count, quotes.first?.priceText ?? "—", result.issues.map(\.message))
+        XCTAssertTrue(quotes.contains { $0.isCurrentPrice && $0.bookingURL != nil && $0.provider == .routeAnyDay })
+    }
+
+    func testTourMindCanPriceOutboundOrReturn() async throws {
+        try requireLiveRun()
+        let start = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 10, to: .now))
+        let end = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 13, to: .now))
+        let result = try await LiveFlightSearch().search(
+            .tourMind, origin: "上海", destination: "广州",
+            logistics: TripLogistics(origin: "上海", startDate: start, endDate: end, travelers: 1)
+        )
+        let quotes = result.value.flatMap(\.quotes)
+        print("TourMind SHA–CAN", quotes.count, quotes.first?.priceText ?? "—", result.issues.map(\.message))
+        XCTAssertTrue(quotes.contains { $0.isCurrentPrice && $0.unit == .total && $0.provider == .tourMind })
+    }
+
+    func testOnlineCityAndStreetRoutes() async throws {
+        try requireLiveRun()
+        let service = MapSearchService()
+        let configured = ProcessInfo.processInfo.environment["ANYTRAVEL_LIVE_CITIES"]
+        let cities = (configured ?? "潮州,名古屋,釜山").split(separator: ",").map(String.init)
+        for city in cities {
+            do {
+                let start = Date.now
+                let destination = try await service.resolveDestination(city)
+                print("LIVE center", city, destination.title, destination.coordinate, destination.timeZone.identifier)
+                var draft = TripDraft()
+                draft.destination = city
+                draft.interests = [.culture, .nature]
+                draft.dayCount = 2
+                let places = try await service.discoverPlaces(around: destination, draft: draft)
+                print("LIVE places", city, Int(-start.timeIntervalSinceNow), places.map { "\($0.name) · \($0.source)" })
+                XCTAssertGreaterThanOrEqual(places.count, 3, city)
+                XCTAssertTrue(places.allSatisfy { $0.retrievedAt != nil }, city)
+                let days = RoutePlanner().orderPlaces(places, from: destination.coordinate, draft: draft, timeZone: destination.timeZone)
+                let day = try XCTUnwrap(days.first(where: { $0.stops.count > 1 }))
+                let route = try await RoutePlanner().buildRoutes(for: day, mode: .walking)
+                print("LIVE road", city, route.legs.map { "\($0.route.source.rawValue) \(Int($0.route.distance))m \(Int($0.route.expectedTravelTime / 60))min" })
+                XCTAssertEqual(route.legs.count, day.stops.count - 1, city)
+                XCTAssertTrue(route.legs.allSatisfy { ($0.route.polyline?.pointCount ?? 0) > 2 && $0.route.distance > 0 }, city)
+            } catch {
+                XCTFail("\(city) \(error.localizedDescription)")
+            }
+        }
+    }
+
     func testPublicFlightSearchReturnsCurrentFare() async throws {
         try requireLiveRun()
         let start = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 5, to: .now))

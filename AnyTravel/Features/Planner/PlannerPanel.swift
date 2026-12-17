@@ -800,21 +800,14 @@ struct PlannerPanel: View {
                     Image(systemName: "info.circle")
                     Text(notice)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if model.currentLegs.isEmpty,
-                       (model.failedSegmentsByDay[model.selectedDayIndex] ?? 0) > 0 {
-                        Button("重试") { model.retryCurrentDayRoute() }
-                            .fontWeight(.semibold)
-                    }
                 }
                 .font(.caption)
                 .foregroundStyle(AnyTravelPalette.secondaryInk)
             }
 
-            if readyExpanded {
-                Text("地图给出方向，价格留下来路：地点与路线来自 Apple Maps；每条报价都标注渠道、口径与抓取时间。")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+            if model.displaysOpenStreetMapData {
+                Link("© OpenStreetMap contributors", destination: URL(string: "https://www.openstreetmap.org/copyright")!)
+                    .font(.caption2)
             }
         }
         .animation(AnyTravelMotion.snappy(reduceMotion: reduceMotion), value: model.planMapFocus)
@@ -886,7 +879,7 @@ struct PlannerPanel: View {
     private var readySectionSubtitle: String {
         switch model.planMapFocus {
         case .itinerary:
-            model.routeSummary ?? (model.isRouteLoading ? "路线正沿着地图醒来…" : "默认把脚步放慢，想改随时说")
+            model.routeSummary ?? (model.isRouteLoading ? "正在查询各段路线…" : "点击时间表中的路段可打开地图导航")
         case .accommodation:
             model.selectedAccommodation.map { "已选\($0.name) · 到景点平均\($0.attractionDistanceMeters.anyTravelDistanceText)" }
                 ?? (model.isLogisticsLoading ? "正在地图上查找真实住宿" : "按景点分布与枢纽距离排序")
@@ -907,6 +900,17 @@ struct PlannerPanel: View {
 
     private var itineraryReadyContent: some View {
         VStack(alignment: .leading, spacing: 9) {
+            if let missing = model.failedSegmentsByDay[model.selectedDayIndex], missing > 0 {
+                HStack(spacing: 8) {
+                    Label("\(missing) 段待查，时间按距离估算", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(AnyTravelPalette.warm)
+                    Spacer()
+                    Button("重查路线") { model.retryCurrentDayRoute() }
+                        .fontWeight(.semibold)
+                        .frame(minHeight: 44)
+                }
+                .font(.caption)
+            }
             if let paceStatusMessage = model.paceStatusMessage {
                 pacingSuccessCard(paceStatusMessage)
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
@@ -1099,12 +1103,16 @@ struct PlannerPanel: View {
     }
 
     private func planningRationaleCard(_ assessment: TourismDayAssessment) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let isConflict = assessment.hasConflicts
+        let accent = (isConflict || assessment.isOverCapacity) ? AnyTravelPalette.warm : AnyTravelPalette.route
+        return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: assessment.isOverCapacity
+                Image(systemName: isConflict
+                      ? "exclamationmark.triangle.fill"
+                      : assessment.isOverCapacity
                       ? "hourglass.badge.plus"
                       : "point.topleft.down.to.point.bottomright.curvepath")
-                    .foregroundStyle(assessment.isOverCapacity ? AnyTravelPalette.warm : AnyTravelPalette.route)
+                    .foregroundStyle(accent)
                     .symbolEffect(.bounce, value: model.selectedDayIndex)
                 Text(assessment.title)
                     .font(.subheadline.weight(.bold))
@@ -1119,12 +1127,16 @@ struct PlannerPanel: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(assessment.badges, id: \.self) { badge in
+                        let isConflictBadge = badge.contains("冲突")
                         Text(badge)
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(AnyTravelPalette.routeDark)
+                            .foregroundStyle(isConflictBadge ? AnyTravelPalette.warm : AnyTravelPalette.routeDark)
                             .padding(.horizontal, 9)
                             .frame(minHeight: 28)
-                            .background(AnyTravelPalette.route.opacity(0.09), in: Capsule())
+                            .background(
+                                (isConflictBadge ? AnyTravelPalette.warm : AnyTravelPalette.route).opacity(0.11),
+                                in: Capsule()
+                            )
                     }
                 }
             }
@@ -1134,7 +1146,7 @@ struct PlannerPanel: View {
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 17, style: .continuous)
-                .strokeBorder(AnyTravelPalette.route.opacity(0.16), lineWidth: 1)
+                .strokeBorder(accent.opacity(isConflict ? 0.34 : 0.16), lineWidth: 1)
         }
         .animation(AnyTravelMotion.snappy(reduceMotion: reduceMotion), value: model.selectedDayIndex)
         .accessibilityElement(children: .combine)
@@ -1146,6 +1158,7 @@ struct PlannerPanel: View {
             LazyVStack(spacing: 8) {
                 ForEach(model.currentSchedule) { item in
                     Button {
+                        if item.transferIndex != nil { model.openDirections(for: item); return }
                         guard let placeID = item.placeID,
                               let place = model.currentStops.first(where: { $0.id == placeID }) else { return }
                         model.selectPlace(place)
@@ -1153,20 +1166,53 @@ struct PlannerPanel: View {
                         HStack(alignment: .top, spacing: 10) {
                             Text(item.timeText)
                                 .font(.caption2.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(AnyTravelPalette.routeDark)
+                                .foregroundStyle(item.hasTimeConflict ? AnyTravelPalette.warm : AnyTravelPalette.routeDark)
                                 .frame(width: 78, alignment: .leading)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title).font(.subheadline.weight(.semibold))
-                                Text(item.detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 5) {
+                                    if item.hasTimeConflict {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(AnyTravelPalette.warm)
+                                    }
+                                    Text(item.title).font(.subheadline.weight(.semibold))
+                                    if item.transferIndex != nil {
+                                        Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
+                                            .foregroundStyle(AnyTravelPalette.route)
+                                            .accessibilityLabel("用地图导航")
+                                    }
+                                }
+                                Text(item.detail)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(item.hasTimeConflict ? 3 : 2)
+                                if let suggestion = item.suggestedAdjustment, item.hasTimeConflict {
+                                    Text(suggestion)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(AnyTravelPalette.warm)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                             Spacer(minLength: 0)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
-                        .background(AnyTravelPalette.softSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(
+                            item.hasTimeConflict
+                                ? AnyTravelPalette.warm.opacity(0.08)
+                                : AnyTravelPalette.softSurface,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                        .overlay {
+                            if item.hasTimeConflict {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(AnyTravelPalette.warm.opacity(0.28), lineWidth: 1)
+                            }
+                        }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(AnyTravelPressStyle())
+                    .disabled(item.transferIndex == nil && item.placeID == nil)
                 }
             }
         }
@@ -1641,9 +1687,18 @@ struct PlannerPanel: View {
             }
 
             HStack {
-                Label(place.source, systemImage: "map")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    if place.source.contains("OpenStreetMap") {
+                        Link("© OpenStreetMap contributors", destination: URL(string: "https://www.openstreetmap.org/copyright")!)
+                    } else {
+                        Label(place.source, systemImage: "map")
+                    }
+                    if let retrieved = place.retrievedAt {
+                        Text("查询于 \(retrieved.formatted(date: .abbreviated, time: .shortened))")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     model.openInMaps(place)

@@ -9,10 +9,12 @@ enum NativeFlightOptionMerger {
     ) -> [TransportOption] {
         var output = current
 
-        for index in output.indices where output[index].mode == .flight && output[index].journeyDirection == direction {
-            output[index].quotes.removeAll { $0.provider == provider }
-        }
+        // A failed or empty request must not erase a fare already supplied by another channel.
+        guard !incoming.isEmpty else { return current }
         if incoming.contains(where: hasCurrentPrice) {
+            for index in output.indices where output[index].mode == .flight && output[index].journeyDirection == direction {
+                output[index].quotes.removeAll { $0.provider == provider }
+            }
             output.removeAll { option in
                 option.mode == .flight
                     && option.journeyDirection == direction
@@ -61,7 +63,11 @@ enum NativeFlightOptionMerger {
 
         let lhsCode = flightNumber(in: lhs.title)
         let rhsCode = flightNumber(in: rhs.title)
-        if let lhsCode, let rhsCode, lhsCode == rhsCode { return true }
+        if let lhsCode, let rhsCode, lhsCode != rhsCode { return false }
+        if lhsCode != nil, lhsCode == rhsCode,
+           let lhsDate = lhs.departureTime, let rhsDate = rhs.departureTime {
+            return abs(lhsDate.timeIntervalSince(rhsDate)) <= 5 * 60
+        }
 
         guard let lhsDeparture = lhs.departureTime,
               let rhsDeparture = rhs.departureTime,
@@ -98,7 +104,7 @@ enum NativeFlightOptionMerger {
     }
 
     private static func flightNumber(in value: String) -> String? {
-        let pattern = #"(?i)\b[A-Z0-9]{2}\s?\d{3,4}\b"#
+        let pattern = #"(?i)\b(?=[A-Z0-9]*[A-Z])[A-Z0-9]{2}\s?\d{1,4}\b"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
               let range = Range(match.range, in: value) else { return nil }
