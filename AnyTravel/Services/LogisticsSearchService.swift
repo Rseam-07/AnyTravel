@@ -178,6 +178,9 @@ struct LogisticsSearchService {
                     }
                 }
                 options[index].quotes = Self.mergingQuotes(options[index].quotes, with: entry.quotes)
+                var mergedIDs = options[index].providerHotelIDs ?? [:]
+                for (provider, id) in entry.providerHotelIDs { mergedIDs[provider] = id }
+                options[index].providerHotelIDs = mergedIDs.isEmpty ? options[index].providerHotelIDs : mergedIDs
                 continue
             }
 
@@ -219,7 +222,8 @@ struct LogisticsSearchService {
                     accessDistances: distances,
                     nearestAccessPoints: nearest,
                     quotes: quotes,
-                    recommendationReasons: reasons
+                    recommendationReasons: reasons,
+                    providerHotelIDs: entry.providerHotelIDs
                 )
             )
         }

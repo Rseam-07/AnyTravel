@@ -144,10 +144,15 @@ final class PlannerViewModel {
     var paceStatusMessage: String?
     var isAssistantResponding = false
     @ObservationIgnored private var activeRequestID: UUID?
+    @ObservationIgnored private var hotelDetailTask: Task<Void, Never>?
+    @ObservationIgnored private var hotelDetailRequestID = UUID()
     var assistantReply: String?
     var assistantFeedbackTrigger = 0
     var isLogisticsLoading = false
     var logisticsStatusMessage: String?
+    var selectedHotelDetail: RollingGoHotelDetail?
+    var hotelDetailStatusMessage: String?
+    var isCheckingHotelDetail = false
     var quoteRefreshState: QuoteRefreshState = .idle
     var originResolution: DestinationResolution?
     var activeProviderPage: ProviderBrowserDestination?
@@ -2642,6 +2647,7 @@ final class PlannerViewModel {
         routeTask?.cancel()
         revealTask?.cancel()
         activeSavedTripID = trip.id
+        clearHotelDetail()
         draft = trip.draft
         itineraryDays = PricingBackendClient.clearingTicketQuotes(in: trip.days)
         routesByDay = [:]
@@ -2798,6 +2804,7 @@ final class PlannerViewModel {
     }
 
     func setDatesEnabled(_ enabled: Bool) {
+        clearHotelDetail()
         if enabled {
             let start = Calendar.current.startOfDay(
                 for: Calendar.current.date(byAdding: .day, value: 7, to: .now) ?? .now
@@ -2901,6 +2908,7 @@ final class PlannerViewModel {
     }
 
     func updateStartDate(_ date: Date) {
+        clearHotelDetail()
         let calendar = Calendar.current
         let oldStart = draft.logistics.startDate
         let oldEnd = draft.logistics.endDate
@@ -2915,6 +2923,7 @@ final class PlannerViewModel {
     }
 
     func updateEndDate(_ date: Date) {
+        clearHotelDetail()
         guard let start = draft.logistics.startDate else {
             draft.logistics.endDate = date
             return
@@ -3257,6 +3266,71 @@ final class PlannerViewModel {
             ?? accommodations.first?.id
     }
 
+    var canCheckSelectedHotelRooms: Bool {
+        selectedAccommodation?.providerHotelIDs?["rollinggo"] != nil
+            && draft.logistics.hasDates
+            && rollingGoDirectClient.isConfigured
+    }
+
+    private func clearHotelDetail() {
+        hotelDetailTask?.cancel()
+        hotelDetailTask = nil
+        hotelDetailRequestID = UUID()
+        selectedHotelDetail = nil
+        hotelDetailStatusMessage = nil
+        isCheckingHotelDetail = false
+    }
+
+    /// Ask RollingGo for room-level totals for the currently selected hotel.
+    /// The result is kept separate from the catalog quotes so a failed or stale
+    /// detail request can never blank the card that is already on screen.
+    func checkSelectedHotelRooms() {
+        guard let selected = selectedAccommodation else { return }
+        guard let hotelID = selected.providerHotelIDs?["rollinggo"] else {
+            hotelDetailStatusMessage = "这家住处没有可复核房型的渠道编号。"
+            return
+        }
+        guard draft.logistics.hasDates else {
+            hotelDetailStatusMessage = "先补充入住和离店日期，再核对房型与总价。"
+            return
+        }
+        guard rollingGoDirectClient.isConfigured else {
+            hotelDetailStatusMessage = "内置酒店价格源尚未配置，无法核对房型。"
+            return
+        }
+        hotelDetailTask?.cancel()
+        let requestID = UUID()
+        hotelDetailRequestID = requestID
+        let logistics = draft.logistics
+        selectedHotelDetail = nil
+        hotelDetailStatusMessage = "正在核对所选住处的房型与总价"
+        isCheckingHotelDetail = true
+        hotelDetailTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let detail = try await self.rollingGoDirectClient.hotelDetail(
+                    hotelID: hotelID, name: selected.name, logistics: logistics
+                )
+                guard !Task.isCancelled, self.hotelDetailRequestID == requestID,
+                      self.selectedAccommodationID == selected.id else { return }
+                self.selectedHotelDetail = detail
+                self.isCheckingHotelDetail = false
+                let checkedAt = detail.capturedAt.formatted(date: .omitted, time: .shortened)
+                self.hotelDetailStatusMessage = detail.roomRatePlans.isEmpty
+                    ? "渠道没有返回可用于当前日期的房型报价"
+                    : "已核对 \(detail.roomRatePlans.count) 个房型，查询于 \(checkedAt)；仍以预订页为准"
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, self.hotelDetailRequestID == requestID,
+                      self.selectedAccommodationID == selected.id else { return }
+                self.isCheckingHotelDetail = false
+                self.hotelDetailStatusMessage = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+            }
+        }
+    }
+
     func selectAccommodation(_ option: AccommodationOption) {
         if let bookedID = bookingConfirmations.first(where: { $0.kind == .accommodation })?.itemID,
            bookedID != option.id {
@@ -3264,6 +3338,7 @@ final class PlannerViewModel {
             return
         }
         let transfersExistingLock = planLocks.accommodationID != nil
+        if selectedAccommodationID != option.id { clearHotelDetail() }
         selectedAccommodationID = option.id
         manuallySelectedAccommodationID = option.id
         if transfersExistingLock { planLocks.accommodationID = option.id }
@@ -3847,6 +3922,7 @@ final class PlannerViewModel {
 
     func reset() {
         planningRequestID = UUID()
+        clearHotelDetail()
         requestedPlaceNames = []
         plannedAttractionPlaces = []
         attractionCandidates = []

@@ -357,6 +357,9 @@ struct AccommodationOption: Codable, Hashable, Identifiable, Sendable {
     var nearestAccessPoints: [AccessPointKind: AccessPoint]
     var quotes: [ProviderQuote]
     var recommendationReasons: [String]
+    /// Provider-native identifiers survive merging so a selected hotel can be
+    /// re-checked for room-level totals. Optional to keep old saved trips readable.
+    var providerHotelIDs: [String: String]? = nil
 
     init(
         id: UUID = UUID(),
@@ -374,7 +377,8 @@ struct AccommodationOption: Codable, Hashable, Identifiable, Sendable {
         accessDistances: [AccessPointKind: Double] = [:],
         nearestAccessPoints: [AccessPointKind: AccessPoint] = [:],
         quotes: [ProviderQuote] = [],
-        recommendationReasons: [String] = []
+        recommendationReasons: [String] = [],
+        providerHotelIDs: [String: String]? = nil
     ) {
         self.id = id
         self.name = name
@@ -392,6 +396,7 @@ struct AccommodationOption: Codable, Hashable, Identifiable, Sendable {
         self.nearestAccessPoints = nearestAccessPoints
         self.quotes = quotes
         self.recommendationReasons = recommendationReasons
+        self.providerHotelIDs = providerHotelIDs
     }
 
     var bestPricedQuote: ProviderQuote? {

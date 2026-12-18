@@ -6,6 +6,7 @@ enum RollingGoDirectError: LocalizedError, Equatable {
     case invalidResponse
     case httpFailure(Int)
     case network(String)
+    case rejected(String)
 
     var errorDescription: String? {
         switch self {
@@ -14,8 +15,38 @@ enum RollingGoDirectError: LocalizedError, Equatable {
         case .invalidResponse: "酒店价格源返回了无法识别的数据。"
         case let .httpFailure(status): "酒店价格源暂时拒绝了请求（\(status)）。"
         case let .network(message): "酒店价格暂时没有抵达：\(message)"
+        case let .rejected(message): "酒店房型暂时无法核对：\(message)"
         }
     }
+}
+
+/// One room-rate plan returned by RollingGo's getHotelDetail tool.
+struct RollingGoRoomRatePlan: Hashable, Identifiable, Sendable {
+    let id: String
+    let roomName: String
+    let ratePlanName: String?
+    let bedType: String?
+    let currency: String
+    let totalPrice: Decimal
+    let inventoryCount: Int?
+    let isOnRequest: Bool?
+    let cancellationPolicy: String?
+    let bookingURL: URL?
+
+    var totalPriceText: String {
+        let number = NSDecimalNumber(decimal: totalPrice)
+        return "¥" + number.stringValue
+    }
+}
+
+struct RollingGoHotelDetail: Hashable, Sendable {
+    let hotelID: String?
+    let name: String
+    let checkIn: String
+    let checkOut: String
+    let bookingURL: URL?
+    let roomRatePlans: [RollingGoRoomRatePlan]
+    let capturedAt: Date
 }
 
 struct RollingGoDirectClient {
@@ -113,6 +144,172 @@ struct RollingGoDirectClient {
             isCached: false,
             issues: issues
         )
+    }
+
+    /// Re-check a hotel the user already selected. Only room-level totals for the
+    /// requested dates and CNY are returned; other currencies are dropped rather
+    /// than relabelled as yuan.
+    func hotelDetail(
+        hotelID: String,
+        name: String,
+        logistics: TripLogistics
+    ) async throws -> RollingGoHotelDetail {
+        let key = apiKey()
+        guard !key.isEmpty else { throw RollingGoDirectError.notConfigured }
+        guard let checkIn = logistics.startDate, let requestedCheckOut = logistics.endDate else {
+            throw RollingGoDirectError.missingDates
+        }
+        let calendar = Calendar(identifier: .gregorian)
+        let minimumCheckOut = calendar.date(byAdding: .day, value: 1, to: checkIn) ?? requestedCheckOut
+        let checkOut = max(requestedCheckOut, minimumCheckOut)
+        let checkInText = Self.dayFormatter.string(from: checkIn)
+        let checkOutText = Self.dayFormatter.string(from: checkOut)
+        let adultsPerRoom = min(max(Int(ceil(Double(logistics.effectiveAdults) / Double(logistics.effectiveRooms))), 1), 8)
+        let numericID = Int(hotelID)
+        let arguments = RollingGoHotelDetailArguments(
+            hotelId: numericID,
+            name: numericID == nil ? name : nil,
+            dateParam: .init(checkInDate: checkInText, checkOutDate: checkOutText),
+            occupancyParam: .init(
+                adultCount: adultsPerRoom,
+                childCount: logistics.effectiveChildrenAges.count,
+                childAgeDetails: logistics.effectiveChildrenAges,
+                roomCount: logistics.effectiveRooms
+            ),
+            localeParam: .init(countryCode: "CN", currency: "CNY")
+        )
+        let capturedAt = Date.now
+        let body = try JSONEncoder().encode(
+            RollingGoHotelDetailRequest(
+                jsonrpc: "2.0",
+                method: "tools/call",
+                params: .init(name: "getHotelDetail", arguments: arguments),
+                id: Int(capturedAt.timeIntervalSince1970)
+            )
+        )
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 24
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.setValue("application/json, text/event-stream", forHTTPHeaderField: "accept")
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
+        request.httpBody = body
+
+        let data: Data
+        let response: URLResponse
+        do { (data, response) = try await session.data(for: request) }
+        catch { throw RollingGoDirectError.network(error.localizedDescription) }
+        guard let http = response as? HTTPURLResponse else { throw RollingGoDirectError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            throw RollingGoDirectError.httpFailure(http.statusCode)
+        }
+        let payloadData = try Self.payloadData(from: data)
+        guard let outer = try? JSONDecoder().decode(RollingGoMCPResponse.self, from: payloadData),
+              let content = outer.result?.content else { throw RollingGoDirectError.invalidResponse }
+        for item in content where item.type == "text" {
+            let detail = try Self.hotelDetail(
+                from: item.text,
+                expectedHotelID: numericID,
+                checkIn: checkInText,
+                checkOut: checkOutText,
+                capturedAt: capturedAt
+            )
+            if let detail { return detail }
+        }
+        throw RollingGoDirectError.invalidResponse
+    }
+
+    private static func hotelDetail(
+        from text: String,
+        expectedHotelID: Int?,
+        checkIn: String,
+        checkOut: String,
+        capturedAt: Date
+    ) throws -> RollingGoHotelDetail? {
+        guard let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let success = detailBool(object["success"])
+        if success == false {
+            let message = detailText(object["errorMessage"])
+            throw RollingGoDirectError.rejected(message.isEmpty ? "房型查询未完成" : message)
+        }
+        guard success == true else { return nil }
+        let returnedCheckIn = detailText(object["checkIn"])
+        let returnedCheckOut = detailText(object["checkOut"])
+        guard returnedCheckIn == checkIn, returnedCheckOut == checkOut else {
+            throw RollingGoDirectError.invalidResponse
+        }
+        if let expectedHotelID, let returnedID = detailNumber(object["hotelId"]), Int(returnedID) != expectedHotelID {
+            throw RollingGoDirectError.invalidResponse
+        }
+        let hotelName = detailText(object["name"])
+        let bookingURL = detailURL(object["bookingUrl"])
+        let plans = (object["roomRatePlans"] as? [[String: Any]] ?? []).enumerated().compactMap { index, plan -> RollingGoRoomRatePlan? in
+            let currency = detailText(plan["currency"]).uppercased()
+            guard currency == "CNY" || currency.isEmpty else { return nil }
+            let rawPrice = detailText(plan["totalPrice"])
+            guard rawPrice.range(of: #"^\d{1,8}(\.\d{1,4})?$"#, options: .regularExpression) != nil,
+                  let totalPrice = Decimal(string: rawPrice, locale: Locale(identifier: "en_US_POSIX")),
+                  totalPrice > 0 else { return nil }
+            let inventory = detailNumber(plan["inventoryCount"]).map { Int($0) }
+            if inventory == 0 { return nil }
+            let roomName = detailText(plan["roomNameCn"]).nilIfEmpty ?? detailText(plan["roomName"]).nilIfEmpty
+                ?? detailText(plan["ratePlanName"]).nilIfEmpty ?? "房型"
+            let ratePlanName = detailText(plan["ratePlanName"]).nilIfEmpty
+            let rawBed = detailText(plan["bedTypeDescription"])
+            let bedType = rawBed.isEmpty || rawBed.caseInsensitiveCompare("unknown") == .orderedSame
+                ? nil : rawBed
+            let cancellation = cancellationSummary(plan["cancellationPolicies"])
+            let rates = (plan["cancellationPolicies"] as? [[String: Any]] ?? [])
+            let policyText = cancellation.isEmpty
+                ? (rates.isEmpty ? nil : "退改规则见渠道")
+                : cancellation
+            let planID = detailText(plan["ratePlanId"]).nilIfEmpty
+                ?? detailText(plan["roomTypeId"]).nilIfEmpty.map { "room-\($0)" }
+                ?? "plan-\(index)"
+            return RollingGoRoomRatePlan(
+                id: planID,
+                roomName: roomName,
+                ratePlanName: ratePlanName == roomName ? nil : ratePlanName,
+                bedType: bedType,
+                currency: "CNY",
+                totalPrice: totalPrice,
+                inventoryCount: inventory,
+                isOnRequest: detailBool(plan["isOnRequest"]),
+                cancellationPolicy: policyText,
+                bookingURL: bookingURL
+            )
+        }
+        guard !plans.isEmpty else { return nil }
+        return RollingGoHotelDetail(
+            hotelID: hotelIDString(object["hotelId"]),
+            name: hotelName,
+            checkIn: returnedCheckIn,
+            checkOut: returnedCheckOut,
+            bookingURL: bookingURL,
+            roomRatePlans: Array(plans.sorted { $0.totalPrice < $1.totalPrice }.prefix(12)),
+            capturedAt: capturedAt
+        )
+    }
+
+    private static func hotelIDString(_ value: Any?) -> String? {
+        let text = detailText(value)
+        return text.isEmpty ? nil : text
+    }
+
+    private static func cancellationSummary(_ value: Any?) -> String {
+        guard let policies = value as? [[String: Any]], !policies.isEmpty else { return "" }
+        let descriptions = policies.compactMap { policy -> String? in
+            if let description = detailText(policy["description"]).nilIfEmpty { return description }
+            if let amount = detailNumber(policy["amount"]), amount > 0 {
+                return "取消收取 ¥\(Int(amount.rounded()))"
+            }
+            if let percent = detailNumber(policy["percent"]), percent > 0 {
+                return "取消收取 \(percent.formatted(.number.precision(.fractionLength(0...1))))%"
+            }
+            return nil
+        }
+        return descriptions.joined(separator: "；")
     }
 
     private func searchOutcome(
@@ -215,6 +412,34 @@ struct RollingGoDirectClient {
 
     private static func firstValue(in dictionary: [String: Any], keys: [String]) -> Any? {
         keys.lazy.compactMap { dictionary[$0] }.first
+    }
+
+    private static func detailText(_ value: Any?) -> String {
+        if let value = value as? String { return value.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let value = value as? NSNumber { return value.stringValue }
+        return ""
+    }
+
+    private static func detailNumber(_ value: Any?) -> Double? {
+        if let value = value as? NSNumber { return value.doubleValue }
+        let raw = detailText(value)
+        if let direct = Double(raw) { return direct }
+        guard let match = raw.range(of: #"\d+(?:\.\d+)?"#, options: .regularExpression) else { return nil }
+        return Double(raw[match])
+    }
+
+    private static func detailBool(_ value: Any?) -> Bool? {
+        if let value = value as? Bool { return value }
+        if let value = value as? NSNumber { return value.boolValue }
+        let raw = detailText(value).lowercased()
+        if ["true", "1", "yes"].contains(raw) { return true }
+        if ["false", "0", "no"].contains(raw) { return false }
+        return nil
+    }
+
+    private static func detailURL(_ value: Any?) -> URL? {
+        let raw = detailText(value)
+        return raw.isEmpty ? nil : URL(string: raw)
     }
 
     private static func payloadData(from data: Data) throws -> Data {
@@ -331,6 +556,39 @@ private struct RollingGoMCPRequest: Encodable {
     var method: String
     var params: Parameters
     var id: Int
+}
+
+private struct RollingGoHotelDetailRequest: Encodable {
+    struct Parameters: Encodable {
+        var name: String
+        var arguments: RollingGoHotelDetailArguments
+    }
+    var jsonrpc: String
+    var method: String
+    var params: Parameters
+    var id: Int
+}
+
+private struct RollingGoHotelDetailArguments: Encodable {
+    struct DateParam: Encodable {
+        var checkInDate: String
+        var checkOutDate: String
+    }
+    struct OccupancyParam: Encodable {
+        var adultCount: Int
+        var childCount: Int
+        var childAgeDetails: [Int]
+        var roomCount: Int
+    }
+    struct LocaleParam: Encodable {
+        var countryCode: String
+        var currency: String
+    }
+    var hotelId: Int?
+    var name: String?
+    var dateParam: DateParam
+    var occupancyParam: OccupancyParam
+    var localeParam: LocaleParam
 }
 
 private struct RollingGoSearchArguments: Encodable {

@@ -1268,6 +1268,9 @@ struct PlannerPanel: View {
 
                 if let selected = model.selectedAccommodation {
                     quoteStrip(selected.quotes)
+                    if selected.providerHotelIDs?["rollinggo"] != nil {
+                        hotelRoomCheckSection
+                    }
                     decisionLockButton(
                         title: "固定这家住处",
                         locked: model.isAccommodationLocked,
@@ -1745,6 +1748,67 @@ struct PlannerPanel: View {
         }
         .padding(12)
         .background(AnyTravelPalette.softSurface, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+    }
+
+    private var hotelRoomCheckSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                model.checkSelectedHotelRooms()
+            } label: {
+                Label(model.isCheckingHotelDetail ? "正在核对房型…" : "核对所选住处的房型与总价", systemImage: "checklist")
+                    .font(.caption.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(AnyTravelPressStyle())
+            .disabled(model.isCheckingHotelDetail || !model.canCheckSelectedHotelRooms)
+            .accessibilityIdentifier("hotel-room-check")
+
+            if let message = model.hotelDetailStatusMessage {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let detail = model.selectedHotelDetail {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(detail.checkIn) 至 \(detail.checkOut) · \(detail.roomRatePlans.count) 个房型")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AnyTravelPalette.routeDark)
+                    ForEach(Array(detail.roomRatePlans.prefix(5).enumerated()), id: \.offset) { _, plan in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(plan.roomName)
+                                    .font(.caption.weight(.semibold))
+                                Spacer(minLength: 6)
+                                Text(plan.totalPriceText)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(AnyTravelPalette.warm)
+                            }
+                            let notes = [plan.ratePlanName, plan.bedType, plan.cancellationPolicy]
+                                .compactMap { $0 }
+                            if !notes.isEmpty {
+                                Text(notes.joined(separator: " · "))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(3)
+                            }
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AnyTravelPalette.softSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    if let url = detail.bookingURL {
+                        Link("在道旅查看房型与预订", destination: url)
+                            .font(.caption2.weight(.semibold))
+                    }
+                    Text("房型与总价来自道旅当前返回，库存、税费与退改以预订页为准。")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(10)
+        .background(AnyTravelPalette.softSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func accommodationCard(_ option: AccommodationOption) -> some View {
