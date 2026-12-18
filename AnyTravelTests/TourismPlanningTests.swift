@@ -454,6 +454,57 @@ final class TourismPlanningTests: XCTestCase {
         XCTAssertTrue(day2Assessment.detail.contains("寒山寺"))
     }
 
+    func testAsiaVenueSchedulesUseLocalWeekdaysAndFlagClosures() throws {
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let seoul = try XCTUnwrap(TimeZone(identifier: "Asia/Seoul"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = seoul
+        // 2026-09-08 is a Tuesday; 2026-09-07 is a Monday.
+        let monday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 7, hour: 9)))
+        let tuesday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 8, hour: 9)))
+        let policy = TourismPlanningPolicy()
+
+        let palace = TravelPlace(
+            name: "景福宫", address: "", coordinate: Coordinate(latitude: 37.5796, longitude: 126.9770),
+            interest: .gardens
+        )
+        if case let .normallyClosed(note) = policy.openingState(for: palace, on: tuesday, timeZone: seoul) {
+            XCTAssertTrue(note.contains("闭馆"))
+        } else {
+            XCTFail("Gyeongbokgung is regularly closed on Tuesdays")
+        }
+        if case let .open(window) = policy.openingState(for: palace, on: monday, timeZone: seoul) {
+            XCTAssertEqual(window.startMinute, 9 * 60)
+            XCTAssertEqual(window.endMinute, 18 * 60)
+        } else {
+            XCTFail("Gyeongbokgung should open on Monday")
+        }
+
+        let temple = TravelPlace(
+            name: "清水寺", address: "", coordinate: Coordinate(latitude: 34.9949, longitude: 135.7850),
+            interest: .gardens
+        )
+        if case let .open(window) = policy.openingState(for: temple, on: monday, timeZone: tokyo) {
+            XCTAssertEqual(window.endMinute, 18 * 60)
+        } else {
+            XCTFail("Kiyomizu-dera should have regular opening hours")
+        }
+        XCTAssertTrue(policy.requiresAdvanceReservation(
+            TravelPlace(name: "东京晴空塔", address: "", coordinate: Coordinate(latitude: 35.71, longitude: 139.81),
+                        interest: .gardens)
+        ))
+
+        // A different weekday in another timezone must not leak the Monday closure.
+        let garden = TravelPlace(
+            name: "清水寺", address: "", coordinate: Coordinate(latitude: 34.9949, longitude: 135.7850),
+            interest: .gardens
+        )
+        let shanghai = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        if case let .normallyClosed = policy.openingState(for: garden, on: monday, timeZone: shanghai) {
+            XCTFail("Kiyomizu-dera is not in the regular Monday-closure list")
+        }
+    }
+
     private func place(
         _ name: String,
         latitude: Double,

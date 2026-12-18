@@ -317,8 +317,44 @@ struct TourismPlanningPolicy {
         for (keyword, schedule) in Self.domesticVenueCatalog where place.name.contains(keyword) {
             return schedule
         }
+        for (keyword, schedule) in Self.asiaVenueCatalog where place.name.contains(keyword) {
+            return schedule
+        }
         return nil
     }
+
+    // Representative venue hours for the first Asian destinations. These are
+    // regular schedules only; holiday and temporary changes still need review
+    // before departure, and the schedule text is surfaced to the planner.
+    private static let asiaVenueCatalog: [(String, KnownVenueSchedule)] = [
+        // Japan
+        ("清水寺", .init(weeklyHours: "06:00-18:00", reservationRequired: false)),
+        ("金阁寺", .init(weeklyHours: "09:00-17:00", reservationRequired: false)),
+        ("二条城", .init(weeklyHours: "09:00-17:00", reservationRequired: false)),
+        ("大阪城", .init(weeklyHours: "09:00-17:00", reservationRequired: false)),
+        ("东京晴空塔", .init(weeklyHours: "10:00-21:00", reservationRequired: true)),
+        ("东京塔", .init(weeklyHours: "09:00-22:30", reservationRequired: false)),
+        ("浅草寺", .init(weeklyHours: "06:00-17:00", reservationRequired: false)),
+        ("名古屋城", .init(weeklyHours: "09:00-16:30", reservationRequired: false)),
+        ("日本环球影城", .init(weeklyHours: "09:00-20:00", reservationRequired: true)),
+        // Korea
+        ("景福宫", .init(weeklyHours: "Tu off; We-Mo 09:00-18:00", reservationRequired: false)),
+        ("昌德宫", .init(weeklyHours: "Mo off; Tu-Su 09:00-18:00", reservationRequired: true)),
+        ("N首尔塔", .init(weeklyHours: "10:30-22:30", reservationRequired: false)),
+        // Hong Kong / Macau
+        ("香港迪士尼乐园", .init(weeklyHours: "10:00-20:00", reservationRequired: true)),
+        ("澳门旅游塔", .init(weeklyHours: "10:00-21:00", reservationRequired: false)),
+        // Singapore
+        ("滨海湾花园", .init(weeklyHours: "09:00-21:00", reservationRequired: false)),
+        ("新加坡动物园", .init(weeklyHours: "08:30-18:00", reservationRequired: true)),
+        // Thailand
+        ("大皇宫", .init(weeklyHours: "08:30-15:30", reservationRequired: false)),
+        ("卧佛寺", .init(weeklyHours: "08:00-18:30", reservationRequired: false)),
+        ("郑王庙", .init(weeklyHours: "08:00-18:00", reservationRequired: false)),
+        // Vietnam / Indonesia
+        ("战争遗迹博物馆", .init(weeklyHours: "07:30-17:30", reservationRequired: false)),
+        ("海神庙", .init(weeklyHours: "06:00-19:00", reservationRequired: false))
+    ]
 
     private static let domesticVenueCatalog: [(String, KnownVenueSchedule)] = [
         // 北京
