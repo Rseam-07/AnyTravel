@@ -3,8 +3,25 @@ import SwiftUI
 struct SavedTripsView: View {
     @Bindable var model: PlannerViewModel
     @Environment(\.dismiss) private var dismiss
-    @State private var pendingDeletion: SavedTrip?
+    @State private var pendingRemoval: TripRemoval?
     @State private var versionHistoryTrip: SavedTrip?
+
+    private enum TripRemoval: Identifiable {
+        case moveToTrash(SavedTrip)
+        case permanentlyDelete(SavedTrip)
+
+        var id: String {
+            switch self {
+            case let .moveToTrash(trip): "trash-\(trip.id)"
+            case let .permanentlyDelete(trip): "purge-\(trip.id)"
+            }
+        }
+        var trip: SavedTrip {
+            switch self {
+            case let .moveToTrash(trip), let .permanentlyDelete(trip): trip
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -35,7 +52,7 @@ struct SavedTripsView: View {
                                 .buttonStyle(AnyTravelPressStyle())
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     Button(role: .destructive) {
-                                        pendingDeletion = trip
+                                        pendingRemoval = .moveToTrash(trip)
                                     } label: {
                                         Label("删除", systemImage: "trash")
                                     }
@@ -45,6 +62,27 @@ struct SavedTripsView: View {
                                         Label("历史版本", systemImage: "clock.arrow.circlepath")
                                     }
                                     .tint(.blue)
+                                }
+                            }
+                        }
+
+                        if !model.tripStore.deletedTrips.isEmpty {
+                            Section("最近删除（保留 30 天）") {
+                                ForEach(model.tripStore.deletedTrips) { trip in
+                                    HStack(spacing: 10) {
+                                        SavedTripRow(trip: trip)
+                                        VStack(spacing: 6) {
+                                            Button("恢复") {
+                                                model.restoreDeletedTrip(trip)
+                                            }
+                                            .font(.caption.weight(.semibold))
+                                            Button("彻底删除", role: .destructive) {
+                                                pendingRemoval = .permanentlyDelete(trip)
+                                            }
+                                            .font(.caption2)
+                                        }
+                                        .buttonStyle(.borderless)
+                                    }
                                 }
                             }
                         }
@@ -64,24 +102,48 @@ struct SavedTripsView: View {
             SavedTripVersionHistoryView(model: model, tripID: trip.id)
         }
         .confirmationDialog(
-            "删除“\(pendingDeletion?.title ?? "这条行程")”？",
+            pendingRemovalTitle,
             isPresented: Binding(
-                get: { pendingDeletion != nil },
-                set: { if !$0 { pendingDeletion = nil } }
+                get: { pendingRemoval != nil },
+                set: { if !$0 { pendingRemoval = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("删除", role: .destructive) {
-                if let pendingDeletion {
-                    model.deleteSavedTrip(pendingDeletion)
+            if let removal = pendingRemoval {
+                switch removal {
+                case let .moveToTrash(trip):
+                    Button("移到最近删除", role: .destructive) {
+                        model.deleteSavedTrip(trip)
+                        pendingRemoval = nil
+                    }
+                case let .permanentlyDelete(trip):
+                    Button("彻底删除", role: .destructive) {
+                        model.permanentlyDeleteTrip(trip)
+                        pendingRemoval = nil
+                    }
                 }
-                pendingDeletion = nil
             }
-            Button("取消", role: .cancel) {
-                pendingDeletion = nil
-            }
+            Button("取消", role: .cancel) { pendingRemoval = nil }
         } message: {
-            Text("删除后无法从这台设备恢复。")
+            Text(pendingRemovalMessage)
+        }
+    }
+}
+
+extension SavedTripsView {
+    private var pendingRemovalTitle: String {
+        switch pendingRemoval {
+        case let .moveToTrash(trip): "把“\(trip.title)”移到最近删除？"
+        case let .permanentlyDelete(trip): "彻底删除“\(trip.title)”？"
+        case nil: ""
+        }
+    }
+
+    private var pendingRemovalMessage: String {
+        switch pendingRemoval {
+        case .moveToTrash: "会先进入最近删除，保留 30 天后自动清理，也可在列表里恢复或彻底删除。"
+        case .permanentlyDelete: "彻底删除后无法从这台设备恢复。"
+        case nil: ""
         }
     }
 }

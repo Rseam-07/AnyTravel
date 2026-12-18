@@ -8,7 +8,11 @@ final class TripStore {
     nonisolated deinit {}
 
     private(set) var trips: [SavedTrip] = []
+    private(set) var deletedTrips: [SavedTrip] = []
     private(set) var lastErrorMessage: String?
+
+    /// Trash entries older than this are hidden on load.
+    static let trashRetentionDays = 30
 
     private let fileURL: URL
     private var primaryWasUnreadable = false
@@ -71,11 +75,46 @@ final class TripStore {
 
     func delete(_ trip: SavedTrip) throws {
         let previousTrips = trips
+        let previousDeleted = deletedTrips
+        var removed = trip
+        removed.deletedAt = .now
         trips.removeAll { $0.id == trip.id }
+        deletedTrips.removeAll { $0.id == trip.id }
+        deletedTrips.insert(removed, at: 0)
         do {
             try persist()
         } catch {
             trips = previousTrips
+            deletedTrips = previousDeleted
+            throw error
+        }
+    }
+
+    func restore(_ trip: SavedTrip) throws {
+        let previousTrips = trips
+        let previousDeleted = deletedTrips
+        guard let index = deletedTrips.firstIndex(where: { $0.id == trip.id }) else { return }
+        var restored = deletedTrips.remove(at: index)
+        restored.deletedAt = nil
+        trips.removeAll { $0.id == trip.id }
+        trips.insert(restored, at: 0)
+        trips.sort { $0.createdAt > $1.createdAt }
+        do {
+            try persist()
+        } catch {
+            trips = previousTrips
+            deletedTrips = previousDeleted
+            throw error
+        }
+    }
+
+    func permanentlyDelete(_ trip: SavedTrip) throws {
+        let previousDeleted = deletedTrips
+        deletedTrips.removeAll { $0.id == trip.id }
+        do {
+            try persist()
+        } catch {
+            deletedTrips = previousDeleted
             throw error
         }
     }
@@ -85,20 +124,32 @@ final class TripStore {
 
         do {
             let data = try Data(contentsOf: fileURL)
-            trips = try Self.decoder.decode([SavedTrip].self, from: data)
-                .sorted { $0.createdAt > $1.createdAt }
+            try apply(Self.decoder.decode([SavedTrip].self, from: data))
         } catch {
             primaryWasUnreadable = true
             do {
                 let backup = try Data(contentsOf: backupURL)
-                trips = try Self.decoder.decode([SavedTrip].self, from: backup)
-                    .sorted { $0.createdAt > $1.createdAt }
+                try apply(Self.decoder.decode([SavedTrip].self, from: backup))
                 lastErrorMessage = "最近一次旅册未能读取，已找回上次备份；原文件会先另存保留。"
             } catch {
                 lastErrorMessage = "已保存行程暂时无法读取，原文件会保留，不会被新行程静默覆盖。"
                 trips = []
+                deletedTrips = []
             }
         }
+    }
+
+    private func apply(_ decoded: [SavedTrip]) {
+        let cutoff = Calendar.current.date(
+            byAdding: .day, value: -Self.trashRetentionDays, to: .now
+        ) ?? .distantPast
+        trips = decoded.filter { $0.deletedAt == nil }.sorted { $0.createdAt > $1.createdAt }
+        deletedTrips = decoded
+            .filter { trip in
+                guard let deletedAt = trip.deletedAt else { return false }
+                return deletedAt >= cutoff
+            }
+            .sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
     }
 
     private func persist() throws {
@@ -120,7 +171,7 @@ final class TripStore {
                     try previous.write(to: backupURL, options: .atomic)
                 }
             }
-            let data = try Self.encoder.encode(trips)
+            let data = try Self.encoder.encode(trips + deletedTrips)
             try data.write(to: fileURL, options: .atomic)
             primaryWasUnreadable = false
             if let recoveryCopy {

@@ -309,6 +309,66 @@ final class TripStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testDeleteMovesTripToTrashAndRestoreBringsItBack() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let fileURL = directory.appendingPathComponent("trips.json")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let trip = SavedTrip(
+            title: "苏州 · 1天", draft: TripDraft(destination: "苏州"),
+            destinationCenter: Coordinate(latitude: 31.2989, longitude: 120.5853), days: []
+        )
+        let store = TripStore(fileURL: fileURL)
+        try store.save(trip)
+        try store.delete(trip)
+        XCTAssertTrue(store.trips.isEmpty)
+        XCTAssertEqual(store.deletedTrips.map(\.id), [trip.id])
+        XCTAssertNotNil(store.deletedTrips.first?.deletedAt)
+
+        let reloaded = TripStore(fileURL: fileURL)
+        XCTAssertTrue(reloaded.trips.isEmpty)
+        XCTAssertEqual(reloaded.deletedTrips.map(\.id), [trip.id])
+
+        try reloaded.restore(try XCTUnwrap(reloaded.deletedTrips.first))
+        XCTAssertEqual(reloaded.trips.map(\.id), [trip.id])
+        XCTAssertTrue(reloaded.deletedTrips.isEmpty)
+        XCTAssertNil(reloaded.trips.first?.deletedAt)
+
+        let afterRestore = TripStore(fileURL: fileURL)
+        XCTAssertEqual(afterRestore.trips.map(\.id), [trip.id])
+        try afterRestore.delete(trip)
+        try afterRestore.permanentlyDelete(try XCTUnwrap(afterRestore.deletedTrips.first))
+        XCTAssertTrue(afterRestore.deletedTrips.isEmpty)
+        XCTAssertTrue(TripStore(fileURL: fileURL).deletedTrips.isEmpty)
+    }
+
+    @MainActor
+    func testExpiredTrashEntriesAreHiddenOnLoad() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = directory.appendingPathComponent("trips.json")
+        let old = SavedTrip(
+            title: "旧删除", draft: TripDraft(destination: "苏州"),
+            destinationCenter: Coordinate(latitude: 31.3, longitude: 120.6), days: [],
+            deletedAt: Calendar.current.date(byAdding: .day, value: -40, to: .now)
+        )
+        let recent = SavedTrip(
+            title: "新删除", draft: TripDraft(destination: "杭州"),
+            destinationCenter: Coordinate(latitude: 30.27, longitude: 120.15), days: [],
+            deletedAt: Calendar.current.date(byAdding: .day, value: -2, to: .now)
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode([old, recent]).write(to: fileURL)
+
+        let store = TripStore(fileURL: fileURL)
+        XCTAssertTrue(store.trips.isEmpty)
+        XCTAssertEqual(store.deletedTrips.map(\.title), ["新删除"])
+    }
+
+    @MainActor
     func testFailedWriteDoesNotLeaveAPhantomSavedTrip() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

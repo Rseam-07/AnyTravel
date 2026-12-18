@@ -3115,6 +3115,22 @@ final class PlannerViewModel {
         }
     }
 
+    func restoreDeletedTrip(_ trip: SavedTrip) {
+        do {
+            try tripStore.restore(trip)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func permanentlyDeleteTrip(_ trip: SavedTrip) {
+        do {
+            try tripStore.permanentlyDelete(trip)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func retry() async {
         switch recoveryAction {
         case .resolveDestination: await resolveDestination()

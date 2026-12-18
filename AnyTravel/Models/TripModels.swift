@@ -302,6 +302,8 @@ struct SavedTrip: Codable, Hashable, Identifiable, Sendable {
     var logisticsSnapshot: LogisticsSnapshot?
     /// Previous saved contents, newest first. Optional so older files decode.
     var versions: [SavedTripVersion]?
+    /// Set while the trip sits in the local recycle bin.
+    var deletedAt: Date? = nil
 
     init(
         id: UUID = UUID(),
@@ -311,7 +313,8 @@ struct SavedTrip: Codable, Hashable, Identifiable, Sendable {
         destinationCenter: Coordinate,
         days: [ItineraryDay],
         logisticsSnapshot: LogisticsSnapshot? = nil,
-        versions: [SavedTripVersion]? = nil
+        versions: [SavedTripVersion]? = nil,
+        deletedAt: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -321,6 +324,7 @@ struct SavedTrip: Codable, Hashable, Identifiable, Sendable {
         self.days = days
         self.logisticsSnapshot = logisticsSnapshot
         self.versions = versions
+        self.deletedAt = deletedAt
     }
 }
 
