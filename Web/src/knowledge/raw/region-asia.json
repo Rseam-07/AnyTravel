@@ -1,0 +1,1144 @@
+{
+ "cities": [
+  {
+   "city": "东京",
+   "province": "",
+   "region": "东亚",
+   "country": "日本",
+   "coord": {
+    "lat": 35.6762,
+    "lng": 139.6503
+   },
+   "tripDays": "3-5天",
+   "sense": "地铁网密、街区多样，适合按片区安排浅草、涩谷与新宿的一天一线",
+   "patterns": [
+    "D1 浅草寺→晴空塔；D2 明治神宫→涩谷→新宿御苑；D3 东京塔→银座"
+   ],
+   "rules": [
+    "地铁线路复杂，使用交通 IC 卡按片区移动更省时",
+    "热门观景台与美术馆常需线上预约时段"
+   ],
+   "sources": [
+    "https://www.gotokyo.org/cn/",
+    "https://www.japan.travel/zh-cn/destinations/kanto/tokyo/"
+   ],
+   "places": [
+    {
+     "name": "浅草寺",
+     "coord": {
+      "lat": 35.7148,
+      "lng": 139.7967
+     },
+     "category": "宗教",
+     "stayMinutes": 75,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "全天",
+     "tags": [
+      "雷门",
+      "仲见世通",
+      "下町风情"
+     ]
+    },
+    {
+     "name": "东京晴空塔",
+     "coord": {
+      "lat": 35.7101,
+      "lng": 139.8107
+     },
+     "category": "夜景",
+     "stayMinutes": 90,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "观景台",
+      "东京天际线",
+      "晴空街道"
+     ]
+    },
+    {
+     "name": "明治神宫",
+     "coord": {
+      "lat": 35.6764,
+      "lng": 139.6993
+     },
+     "category": "宗教",
+     "stayMinutes": 60,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "森林参道",
+      "原宿旁"
+     ]
+    },
+    {
+     "name": "涩谷十字路口",
+     "coord": {
+      "lat": 35.6595,
+      "lng": 139.7005
+     },
+     "category": "城市",
+     "stayMinutes": 45,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "十字路口",
+      "潮流街区"
+     ]
+    },
+    {
+     "name": "东京塔",
+     "coord": {
+      "lat": 35.6586,
+      "lng": 139.7454
+     },
+     "category": "夜景",
+     "stayMinutes": 60,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "芝公园",
+      "城市地标"
+     ]
+    },
+    {
+     "name": "上野恩赐公园",
+     "coord": {
+      "lat": 35.7148,
+      "lng": 139.7733
+     },
+     "category": "公园",
+     "stayMinutes": 75,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "博物馆群",
+      "樱花名所"
+     ]
+    },
+    {
+     "name": "新宿御苑",
+     "coord": {
+      "lat": 35.6852,
+      "lng": 139.7101
+     },
+     "category": "园林",
+     "stayMinutes": 90,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "日式庭园",
+      "温室"
+     ]
+    }
+   ]
+  },
+  {
+   "city": "大阪",
+   "province": "",
+   "region": "东亚",
+   "country": "日本",
+   "coord": {
+    "lat": 34.6937,
+    "lng": 135.5023
+   },
+   "tripDays": "2-4天",
+   "sense": "商业与美食氛围浓，城堡、运河夜市和环球影城各占一整天更从容",
+   "patterns": [
+    "D1 大阪城→心斋桥→道顿堀；D2 日本环球影城；D3 黑门市场→通天阁"
+   ],
+   "rules": [
+    "环球影城建议提前购票并按开园时间入园",
+    "道顿堀与心斋桥适合傍晚到夜间步行"
+   ],
+   "sources": [
+    "https://osaka-info.jp/cn/",
+    "https://www.japan.travel/zh-cn/destinations/kansai/osaka/"
+   ],
+   "places": [
+    {
+     "name": "大阪城",
+     "coord": {
+      "lat": 34.6873,
+      "lng": 135.5259
+     },
+     "category": "古迹",
+     "stayMinutes": 90,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "天守阁",
+      "大阪城公园"
+     ]
+    },
+    {
+     "name": "道顿堀",
+     "coord": {
+      "lat": 34.6687,
+      "lng": 135.5013
+     },
+     "category": "美食街",
+     "stayMinutes": 90,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "运河",
+      "招牌美食"
+     ]
+    },
+    {
+     "name": "日本环球影城",
+     "coord": {
+      "lat": 34.6654,
+      "lng": 135.4323
+     },
+     "category": "乐园",
+     "stayMinutes": 420,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "全天",
+     "tags": [
+      "主题园区",
+      "需提前购票"
+     ]
+    },
+    {
+     "name": "心斋桥",
+     "coord": {
+      "lat": 34.6722,
+      "lng": 135.501
+     },
+     "category": "购物",
+     "stayMinutes": 90,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "下午",
+     "tags": [
+      "商店街",
+      "药妆与百货"
+     ]
+    },
+    {
+     "name": "通天阁",
+     "coord": {
+      "lat": 34.6525,
+      "lng": 135.5063
+     },
+     "category": "夜景",
+     "stayMinutes": 60,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "新世界",
+      "昭和风情"
+     ]
+    },
+    {
+     "name": "黑门市场",
+     "coord": {
+      "lat": 34.6656,
+      "lng": 135.5063
+     },
+     "category": "美食",
+     "stayMinutes": 60,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "海鲜",
+      "本地小吃"
+     ]
+    }
+   ]
+  },
+  {
+   "city": "京都",
+   "province": "",
+   "region": "东亚",
+   "country": "日本",
+   "coord": {
+    "lat": 35.0116,
+    "lng": 135.7681
+   },
+   "tripDays": "3-4天",
+   "sense": "寺社与老街集中，按东山、岚山、洛北分区走可以减少来回折返",
+   "patterns": [
+    "D1 清水寺→祇园；D2 伏见稻荷→岚山；D3 金阁寺→二条城"
+   ],
+   "rules": [
+    "热门寺社清晨人少，尽量早到",
+    "巴士比地铁覆盖更多寺社，但高峰容易拥堵"
+   ],
+   "sources": [
+    "https://kyoto.travel/cn/",
+    "https://www.japan.travel/zh-cn/destinations/kansai/kyoto/"
+   ],
+   "places": [
+    {
+     "name": "清水寺",
+     "coord": {
+      "lat": 34.9949,
+      "lng": 135.785
+     },
+     "category": "宗教",
+     "stayMinutes": 90,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "清水舞台",
+      "二年坂三年坂"
+     ]
+    },
+    {
+     "name": "伏见稻荷大社",
+     "coord": {
+      "lat": 34.9671,
+      "lng": 135.7727
+     },
+     "category": "宗教",
+     "stayMinutes": 90,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "千本鸟居",
+      "稻荷山"
+     ]
+    },
+    {
+     "name": "金阁寺",
+     "coord": {
+      "lat": 35.0394,
+      "lng": 135.7297
+     },
+     "category": "宗教",
+     "stayMinutes": 60,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "金阁",
+      "镜湖池"
+     ]
+    },
+    {
+     "name": "岚山",
+     "coord": {
+      "lat": 35.0094,
+      "lng": 135.6668
+     },
+     "category": "自然",
+     "stayMinutes": 120,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "竹林",
+      "渡月桥"
+     ]
+    },
+    {
+     "name": "祇园",
+     "coord": {
+      "lat": 35.0037,
+      "lng": 135.7751
+     },
+     "category": "古镇",
+     "stayMinutes": 60,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "花见小路",
+      "传统町屋"
+     ]
+    },
+    {
+     "name": "二条城",
+     "coord": {
+      "lat": 35.0142,
+      "lng": 135.7482
+     },
+     "category": "古迹",
+     "stayMinutes": 75,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "二之丸御殿",
+      "庭园"
+     ]
+    }
+   ]
+  },
+  {
+   "city": "奈良",
+   "province": "",
+   "region": "东亚",
+   "country": "日本",
+   "coord": {
+    "lat": 34.6851,
+    "lng": 135.8048
+   },
+   "tripDays": "1-2天",
+   "sense": "公园、寺社与鹿群集中在步行范围内，适合作为京都或大阪的一日往返",
+   "patterns": [
+    "D1 奈良公园→东大寺→春日大社→奈良町"
+   ],
+   "rules": [
+    "奈良公园的鹿请遵守园区提示，勿喂人类食物",
+    "从京都或大阪乘近铁到奈良站方便衔接"
+   ],
+   "sources": [
+    "https://www.japan.travel/zh-cn/destinations/kansai/nara/",
+    "https://www.pref.nara.jp/"
+   ],
+   "places": [
+    {
+     "name": "奈良公园",
+     "coord": {
+      "lat": 34.6851,
+      "lng": 135.843
+     },
+     "category": "公园",
+     "stayMinutes": 90,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "鹿群",
+      "开阔草坪"
+     ]
+    },
+    {
+     "name": "东大寺",
+     "coord": {
+      "lat": 34.6889,
+      "lng": 135.8398
+     },
+     "category": "宗教",
+     "stayMinutes": 75,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "大佛殿",
+      "世界遗产"
+     ]
+    },
+    {
+     "name": "春日大社",
+     "coord": {
+      "lat": 34.6814,
+      "lng": 135.8484
+     },
+     "category": "宗教",
+     "stayMinutes": 60,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "石灯笼参道",
+      "原始林"
+     ]
+    },
+    {
+     "name": "奈良町",
+     "coord": {
+      "lat": 34.6775,
+      "lng": 135.83
+     },
+     "category": "古镇",
+     "stayMinutes": 60,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "下午",
+     "tags": [
+      "江户町屋",
+      "咖啡馆"
+     ]
+    },
+    {
+     "name": "兴福寺",
+     "coord": {
+      "lat": 34.6836,
+      "lng": 135.8327
+     },
+     "category": "宗教",
+     "stayMinutes": 45,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "五重塔",
+      "国宝馆"
+     ]
+    }
+   ]
+  },
+  {
+   "city": "首尔",
+   "province": "",
+   "region": "东亚",
+   "country": "韩国",
+   "coord": {
+    "lat": 37.5665,
+    "lng": 126.978
+   },
+   "tripDays": "3-4天",
+   "sense": "宫殿、传统街区与商业区相邻，适合按钟路、明洞、江南分区规划",
+   "patterns": [
+    "D1 景福宫→北村韩屋村→昌德宫；D2 明洞→N首尔塔；D3 广藏市场→汉江公园"
+   ],
+   "rules": [
+    "宫殿每周有常规闭馆日，出发前按官方日程复核",
+    "地铁交通卡通用，换乘比打车更稳定"
+   ],
+   "sources": [
+    "https://chinese.visitseoul.net/",
+    "https://www.visitkorea.or.kr/"
+   ],
+   "places": [
+    {
+     "name": "景福宫",
+     "coord": {
+      "lat": 37.5796,
+      "lng": 126.977
+     },
+     "category": "古迹",
+     "stayMinutes": 90,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "守门将换岗",
+      "韩屋与宫殿"
+     ]
+    },
+    {
+     "name": "北村韩屋村",
+     "coord": {
+      "lat": 37.5826,
+      "lng": 126.983
+     },
+     "category": "古镇",
+     "stayMinutes": 60,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "传统胡同",
+      "居民区需安静"
+     ]
+    },
+    {
+     "name": "明洞",
+     "coord": {
+      "lat": 37.5636,
+      "lng": 126.9826
+     },
+     "category": "购物",
+     "stayMinutes": 90,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "下午",
+     "tags": [
+      "商业街",
+      "街头小吃"
+     ]
+    },
+    {
+     "name": "N首尔塔",
+     "coord": {
+      "lat": 37.5512,
+      "lng": 126.9882
+     },
+     "category": "夜景",
+     "stayMinutes": 90,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "南山",
+      "城市夜景"
+     ]
+    },
+    {
+     "name": "昌德宫",
+     "coord": {
+      "lat": 37.5794,
+      "lng": 126.991
+     },
+     "category": "古迹",
+     "stayMinutes": 75,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "秘苑",
+      "世界遗产"
+     ]
+    },
+    {
+     "name": "汉江公园",
+     "coord": {
+      "lat": 37.5285,
+      "lng": 126.9327
+     },
+     "category": "公园",
+     "stayMinutes": 90,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "傍晚",
+     "tags": [
+      "汉江骑行",
+      "野餐"
+     ]
+    },
+    {
+     "name": "广藏市场",
+     "coord": {
+      "lat": 37.57,
+      "lng": 126.9996
+     },
+     "category": "美食街",
+     "stayMinutes": 60,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "绿豆饼",
+      "生拌牛肉"
+     ]
+    }
+   ]
+  },
+  {
+   "city": "釜山",
+   "province": "",
+   "region": "东亚",
+   "country": "韩国",
+   "coord": {
+    "lat": 35.1796,
+    "lng": 129.0756
+   },
+   "tripDays": "2-3天",
+   "sense": "海岸线与市场是主线，海云台、广安里和南部的寺台区可以各占半天",
+   "patterns": [
+    "D1 海云台→广安里；D2 甘川文化村→札嘎其市场；D3 海东龙宫寺→太宗台"
+   ],
+   "rules": [
+    "海岸景点风大，行程留出天气调整空间",
+    "市场与海边之间可乘地铁加短程打车衔接"
+   ],
+   "sources": [
+    "https://www.visitbusan.net/",
+    "https://www.visitkorea.or.kr/"
+   ],
+   "places": [
+    {
+     "name": "海云台海水浴场",
+     "coord": {
+      "lat": 35.1587,
+      "lng": 129.1604
+     },
+     "category": "海滨",
+     "stayMinutes": 90,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "沙滩",
+      "沿海步道"
+     ]
+    },
+    {
+     "name": "甘川文化村",
+     "coord": {
+      "lat": 35.0975,
+      "lng": 129.0106
+     },
+     "category": "城市",
+     "stayMinutes": 90,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "彩色屋顶",
+      "观景台"
+     ]
+    },
+    {
+     "name": "札嘎其市场",
+     "coord": {
+      "lat": 35.0966,
+      "lng": 129.0307
+     },
+     "category": "美食",
+     "stayMinutes": 60,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "中午",
+     "tags": [
+      "海鲜市场",
+      "现选现做"
+     ]
+    },
+    {
+     "name": "广安里海水浴场",
+     "coord": {
+      "lat": 35.1532,
+      "lng": 129.1187
+     },
+     "category": "海滨",
+     "stayMinutes": 60,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "夜景",
+      "海边咖啡馆"
+     ]
+    },
+    {
+     "name": "海东龙宫寺",
+     "coord": {
+      "lat": 35.1884,
+      "lng": 129.2232
+     },
+     "category": "宗教",
+     "stayMinutes": 60,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "临海寺庙",
+      "东海"
+     ]
+    },
+    {
+     "name": "太宗台",
+     "coord": {
+      "lat": 35.053,
+      "lng": 129.0872
+     },
+     "category": "自然",
+     "stayMinutes": 90,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "海崖",
+      "小火车"
+     ]
+    }
+   ]
+  },
+  {
+   "city": "香港",
+   "province": "",
+   "region": "东亚",
+   "country": "中国",
+   "coord": {
+    "lat": 22.3193,
+    "lng": 114.1694
+   },
+   "tripDays": "3-4天",
+   "sense": "维港两岸与山顶是经典视角，地铁与渡轮串联城市与离岛",
+   "patterns": [
+    "D1 星光大道→天星小轮→太平山顶；D2 中环半山扶梯→庙街夜市；D3 天坛大佛"
+   ],
+   "rules": [
+    "八达通卡可用于地铁、巴士与部分渡轮",
+    "热门山顶缆车和乐园需提前购票或预约时段"
+   ],
+   "sources": [
+    "https://www.discoverhongkong.com/china/index.html",
+    "https://www.mtr.com.hk/"
+   ],
+   "places": [
+    {
+     "name": "维多利亚港",
+     "coord": {
+      "lat": 22.2934,
+      "lng": 114.1694
+     },
+     "category": "夜景",
+     "stayMinutes": 60,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "维港夜景",
+      "灯光秀"
+     ]
+    },
+    {
+     "name": "太平山顶",
+     "coord": {
+      "lat": 22.2759,
+      "lng": 114.1455
+     },
+     "category": "夜景",
+     "stayMinutes": 90,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "傍晚",
+     "tags": [
+      "山顶缆车",
+      "俯瞰维港"
+     ]
+    },
+    {
+     "name": "星光大道",
+     "coord": {
+      "lat": 22.2933,
+      "lng": 114.1723
+     },
+     "category": "城市",
+     "stayMinutes": 45,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "尖沙咀海滨",
+      "电影手印"
+     ]
+    },
+    {
+     "name": "香港迪士尼乐园",
+     "coord": {
+      "lat": 22.313,
+      "lng": 114.0413
+     },
+     "category": "乐园",
+     "stayMinutes": 420,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "全天",
+     "tags": [
+      "主题园区",
+      "需提前购票"
+     ]
+    },
+    {
+     "name": "天坛大佛",
+     "coord": {
+      "lat": 22.2542,
+      "lng": 113.9053
+     },
+     "category": "宗教",
+     "stayMinutes": 90,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "昂坪360",
+      "大屿山"
+     ]
+    },
+    {
+     "name": "庙街夜市",
+     "coord": {
+      "lat": 22.3098,
+      "lng": 114.1702
+     },
+     "category": "夜游",
+     "stayMinutes": 60,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "晚上",
+     "tags": [
+      "夜市",
+      "街头小吃"
+     ]
+    },
+    {
+     "name": "中环至半山自动扶梯",
+     "coord": {
+      "lat": 22.2833,
+      "lng": 114.1553
+     },
+     "category": "城市",
+     "stayMinutes": 30,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "中环街区",
+      "街景"
+     ]
+    }
+   ]
+  },
+  {
+   "city": "澳门",
+   "province": "",
+   "region": "东亚",
+   "country": "中国",
+   "coord": {
+    "lat": 22.1987,
+    "lng": 113.5439
+   },
+   "tripDays": "1-2天",
+   "sense": "老城与路氹各有风貌，步行串起大三巴、议事亭前地最为顺路",
+   "patterns": [
+    "D1 大三巴牌坊→议事亭前地→妈阁庙；D2 氹仔官也街→路氹"
+   ],
+   "rules": [
+    "老城以步行为主，石板路注意穿舒适鞋",
+    "往返香港可乘船或经港珠澳大桥，提前查班次"
+   ],
+   "sources": [
+    "https://www.macaotourism.gov.mo/zh-hans/",
+    "https://www.macau.gov.mo/"
+   ],
+   "places": [
+    {
+     "name": "大三巴牌坊",
+     "coord": {
+      "lat": 22.1974,
+      "lng": 113.5408
+     },
+     "category": "古迹",
+     "stayMinutes": 45,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "世界遗产",
+      "教堂遗址"
+     ]
+    },
+    {
+     "name": "议事亭前地",
+     "coord": {
+      "lat": 22.1936,
+      "lng": 113.5397
+     },
+     "category": "城市",
+     "stayMinutes": 45,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "葡式建筑",
+      "步行街"
+     ]
+    },
+    {
+     "name": "澳门威尼斯人",
+     "coord": {
+      "lat": 22.1474,
+      "lng": 113.5606
+     },
+     "category": "购物",
+     "stayMinutes": 90,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "下午",
+     "tags": [
+      "运河购物中心",
+      "人造天空"
+     ]
+    },
+    {
+     "name": "妈阁庙",
+     "coord": {
+      "lat": 22.1866,
+      "lng": 113.531
+     },
+     "category": "宗教",
+     "stayMinutes": 30,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "世界遗产",
+      "妈祖文化"
+     ]
+    },
+    {
+     "name": "路环岛",
+     "coord": {
+      "lat": 22.117,
+      "lng": 113.555
+     },
+     "category": "自然",
+     "stayMinutes": 90,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "下午",
+     "tags": [
+      "海滨村落",
+      "安德鲁蛋挞"
+     ]
+    },
+    {
+     "name": "澳门旅游塔",
+     "coord": {
+      "lat": 22.1795,
+      "lng": 113.5367
+     },
+     "category": "夜景",
+     "stayMinutes": 60,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "傍晚",
+     "tags": [
+      "观景层",
+      "高空活动"
+     ]
+    },
+    {
+     "name": "官也街",
+     "coord": {
+      "lat": 22.1552,
+      "lng": 113.5587
+     },
+     "category": "美食街",
+     "stayMinutes": 45,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "下午",
+     "tags": [
+      "手信小吃",
+      "氹仔旧城"
+     ]
+    }
+   ]
+  },
+  {
+   "city": "名古屋",
+   "province": "",
+   "region": "东亚",
+   "country": "日本",
+   "coord": {
+    "lat": 35.1815,
+    "lng": 136.9066
+   },
+   "tripDays": "1-2天",
+   "sense": "中部交通枢纽，城堡、神社与港区水族馆适合一到两天慢游",
+   "patterns": [
+    "D1 名古屋城→德川园→大须观音；D2 热田神宫→名古屋港水族馆"
+   ],
+   "rules": [
+    "常作为京都—东京之间的中转停留，可安排一整天",
+    "地铁与名铁覆盖主要景点，机场名铁线直达市区"
+   ],
+   "sources": [
+    "https://www.nagoya-info.jp/",
+    "https://www.japan.travel/zh-cn/destinations/chubu/nagoya/"
+   ],
+   "places": [
+    {
+     "name": "名古屋城",
+     "coord": {
+      "lat": 35.1856,
+      "lng": 136.899
+     },
+     "category": "古迹",
+     "stayMinutes": 75,
+     "tier": "必去",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "天守阁",
+      "名城公园"
+     ]
+    },
+    {
+     "name": "热田神宫",
+     "coord": {
+      "lat": 35.1264,
+      "lng": 136.9073
+     },
+     "category": "宗教",
+     "stayMinutes": 60,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "神宫",
+      "古树参道"
+     ]
+    },
+    {
+     "name": "大须观音",
+     "coord": {
+      "lat": 35.1592,
+      "lng": 136.9001
+     },
+     "category": "宗教",
+     "stayMinutes": 45,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "下午",
+     "tags": [
+      "大须商店街",
+      "古着与小吃"
+     ]
+    },
+    {
+     "name": "名古屋港水族馆",
+     "coord": {
+      "lat": 35.0887,
+      "lng": 136.8783
+     },
+     "category": "亲子",
+     "stayMinutes": 120,
+     "tier": "推荐",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "虎鲸",
+      "海豚表演"
+     ]
+    },
+    {
+     "name": "德川园",
+     "coord": {
+      "lat": 35.1843,
+      "lng": 136.9333
+     },
+     "category": "园林",
+     "stayMinutes": 60,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "上午",
+     "tags": [
+      "池泉回游式庭园",
+      "德川美术馆"
+     ]
+    },
+    {
+     "name": "东山动植物园",
+     "coord": {
+      "lat": 35.1555,
+      "lng": 136.9765
+     },
+     "category": "公园",
+     "stayMinutes": 120,
+     "tier": "顺路",
+     "ticket": "票价、余票、预约与开放时间以官方渠道为准",
+     "best": "白天",
+     "tags": [
+      "动物园",
+      "植物园"
+     ]
+    }
+   ]
+  }
+ ],
+ "rules": []
+}

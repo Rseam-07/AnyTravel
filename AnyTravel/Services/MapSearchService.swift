@@ -184,6 +184,22 @@ struct MapSearchService {
         }
         try Task.checkCancellation()
         let center = CLLocation(latitude: destination.coordinate.latitude, longitude: destination.coordinate.longitude)
+        // Online providers may be unreachable or have no catalogue for a city
+        // (for example outside mainland China). Use the bundled snapshot only
+        // when online results are below the plan's needs, and keep its source
+        // label so the UI never presents it as a live lookup.
+        if placeLookup == nil, candidates.count < target {
+            let fallback = guideKnowledge.places(for: destination.title).filter {
+                distance(from: center, to: $0.coordinate) <= 45_000
+            }
+            for place in fallback where candidates.count < target {
+                var candidate = place
+                if requested.contains(where: { canonicalName($0) == canonicalName(place.name) }) {
+                    candidate.planningPriority = .primary
+                }
+                mergeCandidate(candidate, into: &candidates)
+            }
+        }
         var ranked = candidates.sorted {
             if ($0.planningPriority == .primary) != ($1.planningPriority == .primary) { return $0.planningPriority == .primary }
             let lhs = ($0.popularity?.score ?? 0) + (active.contains($0.interest) ? 25 : 0)

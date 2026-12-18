@@ -91,7 +91,9 @@ final class LivePricingSmokeTests: XCTestCase {
                 let places = try await service.discoverPlaces(around: destination, draft: draft)
                 print("LIVE places", city, Int(-start.timeIntervalSinceNow), places.map { "\($0.name) · \($0.source)" })
                 XCTAssertGreaterThanOrEqual(places.count, 3, city)
-                XCTAssertTrue(places.allSatisfy { $0.retrievedAt != nil }, city)
+                XCTAssertTrue(places.allSatisfy {
+                    $0.retrievedAt != nil || $0.source.contains("目的地资料")
+                }, city)
                 let days = RoutePlanner().orderPlaces(places, from: destination.coordinate, draft: draft, timeZone: destination.timeZone)
                 let day = try XCTUnwrap(days.first(where: { $0.stops.count > 1 }))
                 let route = try await RoutePlanner().buildRoutes(for: day, mode: .walking)

@@ -86,6 +86,7 @@ struct DomesticGuideKnowledgeStore {
             "胡志明市": "Asia/Ho_Chi_Minh", "胡志明": "Asia/Ho_Chi_Minh", "河内": "Asia/Ho_Chi_Minh",
             "岘港": "Asia/Ho_Chi_Minh", "普吉": "Asia/Bangkok", "普吉岛": "Asia/Bangkok",
             "札幌": "Asia/Tokyo", "冲绳": "Asia/Tokyo", "名古屋": "Asia/Tokyo", "福冈": "Asia/Tokyo",
+            "奈良": "Asia/Tokyo", "横滨": "Asia/Tokyo", "神户": "Asia/Tokyo",
             "巴厘岛": "Asia/Makassar", "马尼拉": "Asia/Manila", "济州": "Asia/Seoul",
             "曼谷": "Asia/Bangkok", "清迈": "Asia/Bangkok",
             "伦敦": "Europe/London",

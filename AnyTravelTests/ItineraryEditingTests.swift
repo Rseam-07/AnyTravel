@@ -334,9 +334,18 @@ final class ItineraryEditingTests: XCTestCase {
             .appendingPathComponent("AnyTravel-ItineraryEditingTests-\(UUID().uuidString).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: fileURL) }
         return PlannerViewModel(
-            searchService: MapSearchService(placeLookup: { text, city, _ in
+            searchService: MapSearchService(placeLookup: { text, city, interest in
                 // Exercise ambiguity, locks and timing without relying on a live map provider.
-                DomesticGuideKnowledgeStore.shared.places(for: city.title).filter { $0.name.contains(text) }
+                var places = DomesticGuideKnowledgeStore.shared.places(for: city.title).filter { $0.name.contains(text) }
+                // Keep the ambiguity case independent of the bundled knowledge snapshot.
+                if text == "苏州", !places.contains(where: { $0.name == "苏州园林" }) {
+                    places.append(TravelPlace(
+                        name: "苏州园林", address: "苏州市姑苏区",
+                        coordinate: places.first?.coordinate ?? Coordinate(latitude: 31.3, longitude: 120.6),
+                        interest: interest
+                    ))
+                }
+                return places
             }),
             preferencesStore: PlannerPreferencesStore(defaults: defaults),
             tripStore: TripStore(fileURL: fileURL)

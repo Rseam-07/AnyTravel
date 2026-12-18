@@ -24,7 +24,7 @@ AnyTravel 是一款地图优先的开源 Web、iOS 与 Android 旅行规划应�
 
 下载：[iOS 0.8.3 无签名 IPA](https://github.com/Rseam-07/AnyTravel/releases/tag/v0.8.3) · [Android 0.8.3 通用 Release 预览 APK](https://github.com/Rseam-07/AnyTravel/releases/tag/v0.8.3)
 
-[Web 在线版](https://rseam-07.github.io/AnyTravel/)：React + TypeScript + MapLibre GL，桌面为 Apple Maps 式大屏横排（左面板 + 全屏地图 + 底部轨道），移动端为三档底部面板；本地开发位于 [Web/](Web/README.md)。已跑通：目的地/条件输入、141 个国内目的地离线攻略、OSM 景点与营业时间、空间聚类方案、OSRM 耗时、天气、住宿比价、12306 去返程、去哪儿门票、自然语言白名单动作、费用对比、旅册、分享链接与可安装 PWA 外壳。推送 `main` 后，GitHub Actions 会自动更新线上版本；新版 Web 已接入 Cloudflare 后端与 Qwen 智能向导，无需访问者配置密钥；随行手册提供票券、账本、清单及多设备同步。机票等第三方查询受来源限制，具体可用状态见 [Web 发布记录](Documentation/WEB_RELEASE_2026-09-12.md)。
+[Web 在线版](https://rseam-07.github.io/AnyTravel/)：React + TypeScript + MapLibre GL，桌面为 Apple Maps 式大屏横排（左面板 + 全屏地图 + 底部轨道），移动端为三档底部面板；本地开发位于 [Web/](Web/README.md)。已跑通：目的地/条件输入、143 个国内目的地离线攻略、OSM 景点与营业时间、空间聚类方案、OSRM 耗时、天气、住宿比价、12306 去返程、去哪儿门票、自然语言白名单动作、费用对比、旅册、分享链接与可安装 PWA 外壳。推送 `main` 后，GitHub Actions 会自动更新线上版本；新版 Web 已接入 Cloudflare 后端与 Qwen 智能向导，无需访问者配置密钥；随行手册提供票券、账本、清单及多设备同步。机票等第三方查询受来源限制，具体可用状态见 [Web 发布记录](Documentation/WEB_RELEASE_2026-09-12.md)。
 
 1.0 当前以 [一次旅行可用性清单](Documentation/V1_USER_JOURNEY_CHECKLIST.md) 逐项验收。目标是三端全新安装后直接规划、编辑、保存并查询住行，不要求用户理解 API、Key 或本机节点；公网服务、正规签名和真机矩阵未通过前不会把预览包称为 1.0。
 
@@ -55,7 +55,7 @@ AnyTravel 是一款地图优先的开源 Web、iOS 与 Android 旅行规划应�
 
 | 内容 | 当前实现 | 结果如何展示 |
 | --- | --- | --- |
-| 地点与市内路线 | Web、iOS、Android 共用覆盖 162 个目的地（含 141 个国内目的地）、1,234 个地点和 867 个来源的内置资料；iOS 以 Apple MapKit 为主，并可由高德补充，Android 再以系统 Geocoder 扩展 | 公开热度、空间分布、兴趣与文化和旅游部 5A 名录校验共同参与排序；用户先选的地点获得更长停留；Android 优先从 Valhalla 取得道路几何，失败时才把直连线明确标为示意 |
+| 地点与市内路线 | Web、iOS、Android 共用覆盖 171 个目的地（含 143 个国内目的地与首批 9 个周边亚洲热门目的地）、1,292 个地点和 899 个来源的内置资料；iOS 以 Apple MapKit 为主，并可由高德补充，Android 再以系统 Geocoder 扩展 | 公开热度、空间分布、兴趣与文化和旅游部 5A 名录校验共同参与排序；用户先选的地点获得更长停留；Android 优先从 Valhalla 取得道路几何，失败时才把直连线明确标为示意 |
 | 酒店与民宿位置 | iOS 并行搜索多类住宿，Android 使用目的地目录与 RollingGo 返回目录；两端都会合并 RollingGo 城市及景点锚点结果并去重 | 地图卡片显示品牌、星级、设施、标签、景点均距、交通枢纽距离与多渠道报价；两端支持低价、距离与实时价筛选 |
 | 酒店实时价格 | 两端优先支持 RollingGo MCP（节点或 App 内置密钥），并直连雅高集团官网的公开选日房价；希尔顿官网公开城市目录补充品牌酒店与官网入口；伴随服务另支持携程与同程/艺龙登录会话、艺龙开放平台和万邦携程目录 | 渠道、每晚/总价口径、房型/床型/早餐/取消政策、抓取时间、缓存过期、部分成功、登录/验证状态、品牌官网与购买入口；同一物业跨渠道合并，分店不会误并 |
 | 景点门票 | iOS 伴随服务读取去哪儿门票公开列表，并按景点名称严格匹配 | 地点卡、时间轴与费用表显示当前公开起价、抓取时间和购买页；计划日期、票种、优惠与库存仍需在平台复核 |
