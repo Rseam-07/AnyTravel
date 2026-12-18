@@ -982,6 +982,30 @@ struct PlannerPanel: View {
             .scrollIndicators(.hidden)
             .animation(AnyTravelMotion.snappy(reduceMotion: reduceMotion), value: model.selectedDayIndex)
 
+            if let weather = model.selectedDayWeather {
+                HStack(spacing: 6) {
+                    Image(systemName: weather.isWet ? "cloud.rain.fill" : "sun.max.fill")
+                        .foregroundStyle(weather.isWet ? AnyTravelPalette.warm : AnyTravelPalette.route)
+                    Text(
+                        "\(weather.conditionTitle) · \(weather.temperatureText)"
+                            + (weather.precipitationProbability.map { " · 降水 \($0)%" } ?? "")
+                    )
+                    if weather.isWet {
+                        Text("可能有雨，优先室内并留出调整余地")
+                            .foregroundStyle(AnyTravelPalette.warm)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(.caption2)
+                .accessibilityIdentifier("day-weather")
+            } else if let message = model.weatherStatusMessage {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("day-weather-status")
+            }
+
             if let selectedPlace = model.selectedPlace {
                 selectedPlaceCard(selectedPlace)
             } else if readyExpanded {

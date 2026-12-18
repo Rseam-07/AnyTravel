@@ -154,6 +154,8 @@ final class PlannerViewModel {
     var selectedHotelDetail: RollingGoHotelDetail?
     var hotelDetailStatusMessage: String?
     var isCheckingHotelDetail = false
+    var forecastDaysByDate: [String: TripWeatherDay] = [:]
+    var weatherStatusMessage: String?
     var quoteRefreshState: QuoteRefreshState = .idle
     var originResolution: DestinationResolution?
     var activeProviderPage: ProviderBrowserDestination?
@@ -184,6 +186,8 @@ final class PlannerViewModel {
     @ObservationIgnored private let hiltonOfficialDirectClient: HiltonOfficialDirectClient
     @ObservationIgnored private let railway12306DirectClient: Railway12306DirectClient
     @ObservationIgnored private let liveFlightSearch: LiveFlightSearch
+    @ObservationIgnored private let weatherService: TripWeatherService
+    @ObservationIgnored private var weatherTask: Task<Void, Never>?
     @ObservationIgnored private let fliggyFlightDirectClient: FliggyFlightDirectClient
     @ObservationIgnored private let qunarFlightDirectClient: QunarFlightDirectClient
     @ObservationIgnored private let preferencesStore: PlannerPreferencesStore
@@ -226,6 +230,7 @@ final class PlannerViewModel {
         hiltonOfficialDirectClient: HiltonOfficialDirectClient = HiltonOfficialDirectClient(),
         railway12306DirectClient: Railway12306DirectClient = Railway12306DirectClient(),
         liveFlightSearch: LiveFlightSearch = LiveFlightSearch(),
+        weatherService: TripWeatherService = TripWeatherService(),
         fliggyFlightDirectClient: FliggyFlightDirectClient = FliggyFlightDirectClient(),
         qunarFlightDirectClient: QunarFlightDirectClient = QunarFlightDirectClient(),
         preferencesStore: PlannerPreferencesStore = PlannerPreferencesStore(),
@@ -249,6 +254,7 @@ final class PlannerViewModel {
         self.hiltonOfficialDirectClient = hiltonOfficialDirectClient
         self.railway12306DirectClient = railway12306DirectClient
         self.liveFlightSearch = liveFlightSearch
+        self.weatherService = weatherService
         self.fliggyFlightDirectClient = fliggyFlightDirectClient
         self.qunarFlightDirectClient = qunarFlightDirectClient
         self.preferencesStore = preferencesStore
@@ -1043,6 +1049,7 @@ final class PlannerViewModel {
             recoveryAction = nil
             fitCurrentDay(animated: true)
             refreshLogisticsInBackground()
+            refreshWeather()
             routeTask = Task { [weak self] in await self?.loadRoutesForSelectedDay() }
         } catch is CancellationError {
             return
@@ -2652,6 +2659,56 @@ final class PlannerViewModel {
         draft.logistics.checklistSkips = skips.isEmpty ? nil : skips
     }
 
+    private func weatherKey(for dayIndex: Int) -> String? {
+        guard let date = plannedDate(for: dayIndex) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = activeDestinationTimeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    var selectedDayWeather: TripWeatherDay? {
+        guard let currentDay else { return nil }
+        return weatherKey(for: currentDay.index).flatMap { forecastDaysByDate[$0] }
+    }
+
+    func refreshWeather() {
+        weatherTask?.cancel()
+        weatherTask = Task { [weak self] in await self?.loadWeather() }
+    }
+
+    /// Fetch a bounded forecast for the trip dates. Weather is advisory: a rainy
+    /// day is shown beside the plan and never silently reorders the itinerary.
+    func loadWeather() async {
+        guard phase == .ready, let destination,
+              let start = draft.logistics.startDate, let end = draft.logistics.endDate else {
+            forecastDaysByDate = [:]
+            weatherStatusMessage = nil
+            return
+        }
+        let coordinate = destination.coordinate
+        let zone = activeDestinationTimeZone
+        do {
+            let result = try await weatherService.forecast(
+                from: coordinate, start: start, end: end, timeZone: zone
+            )
+            guard !Task.isCancelled, self.destination?.coordinate == coordinate,
+                  draft.logistics.startDate == start, draft.logistics.endDate == end else { return }
+            forecastDaysByDate = Dictionary(
+                result.days.map { ($0.date, $0) }, uniquingKeysWith: { first, _ in first }
+            )
+            weatherStatusMessage = result.note
+        } catch is CancellationError {
+            return
+        } catch {
+            guard self.destination?.coordinate == coordinate else { return }
+            forecastDaysByDate = [:]
+            weatherStatusMessage = "天气暂时没有获取到，行程仍可继续安排。"
+        }
+    }
+
     func relaxCurrentPlan() {
         guard phase == .ready, !itineraryDays.isEmpty else { return }
         let previousDays = itineraryDays
@@ -2735,6 +2792,7 @@ final class PlannerViewModel {
             await self?.loadRoutesForSelectedDay()
         }
         refreshLogisticsInBackground()
+        refreshWeather()
     }
 
     func saveCurrentTrip() {
@@ -2886,6 +2944,7 @@ final class PlannerViewModel {
             await self?.loadRoutesForSelectedDay()
         }
         refreshLogisticsInBackground()
+        refreshWeather()
     }
 
     private func currentExportPayload() -> PlanExportPayload {
@@ -3000,6 +3059,7 @@ final class PlannerViewModel {
             draft.logistics.startDate = nil
             draft.logistics.endDate = nil
         }
+        refreshWeather()
     }
 
     func adjustDayCount(by delta: Int) {
@@ -3101,6 +3161,7 @@ final class PlannerViewModel {
         }
         draft.logistics.startDate = start
         draft.logistics.endDate = calendar.date(byAdding: .day, value: preservedSpan, to: start)
+        refreshWeather()
     }
 
     func updateEndDate(_ date: Date) {
@@ -3116,6 +3177,7 @@ final class PlannerViewModel {
         draft.logistics.endDate = end
         let nights = calendar.dateComponents([.day], from: start, to: end).day ?? 1
         draft.dayCount = min(max(nights + 1, 1), 7)
+        refreshWeather()
     }
 
     func refreshLogisticsInBackground() {
@@ -4104,6 +4166,9 @@ final class PlannerViewModel {
     func reset() {
         planningRequestID = UUID()
         clearHotelDetail()
+        weatherTask?.cancel()
+        forecastDaysByDate = [:]
+        weatherStatusMessage = nil
         assistantHistory = []
         requestedPlaceNames = []
         plannedAttractionPlaces = []
