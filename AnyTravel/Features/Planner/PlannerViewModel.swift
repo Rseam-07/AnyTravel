@@ -2499,6 +2499,12 @@ final class PlannerViewModel {
         let previousDays = itineraryDays
         let previousDayCount = itineraryDays.count
         let totalStops = itineraryDays.reduce(0) { $0 + $1.stops.count }
+        // A booked or locked stay/transport fixes the trip length. Relaxing the
+        // pace must redistribute within the same days instead of silently
+        // extending the trip and invalidating the return arrangement.
+        let hasFixedBookings = !bookingConfirmations.isEmpty
+            || planLocks.outboundTransportID != nil
+            || planLocks.returnTransportID != nil
         let result = planPacingService.makeRelaxedItinerary(
             from: itineraryDays,
             travelMinutesByDay: routeTravelMinutesByDay,
@@ -2506,7 +2512,8 @@ final class PlannerViewModel {
             pace: draft.pace,
             mode: draft.travelMode,
             constraintsByDay: tourismConstraintsByDay,
-            logistics: draft.logistics
+            logistics: draft.logistics,
+            maximumDayCount: hasFixedBookings ? previousDayCount : nil
         )
         let didChange = draft.pace != .relaxed || result.days != itineraryDays
         guard didChange else {
@@ -2551,7 +2558,12 @@ final class PlannerViewModel {
         persistPlanningDefaults()
         paceFeedbackTrigger += 1
 
-        if result.stillBusy {
+        if hasFixedBookings && result.wasDayLimited {
+            paceStatusMessage = "已保留锁定或已确认的交通与日期，不延长旅行天数；"
+                + (result.stillBusy
+                    ? "仍拥挤的部分可在路线编辑器里继续取舍。"
+                    : "已按当前 \(previousDayCount) 天重新铺开。")
+        } else if result.stillBusy {
             paceStatusMessage = "已尽量铺开 \(totalStops) 处停留；七天内仍有一天超过两处，可以在路线编辑器里继续取舍。"
         } else if result.days.count > previousDayCount {
             paceStatusMessage = "已把 \(totalStops) 处停留从 \(previousDayCount) 天铺成 \(result.days.count) 天；返程与住宿正在重新核价。"

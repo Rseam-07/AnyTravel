@@ -25,6 +25,9 @@ struct PlanPacingAssessment: Equatable, Sendable {
 struct RelaxedItineraryResult: Equatable, Sendable {
     let days: [ItineraryDay]
     let stillBusy: Bool
+    /// True when the ideal relaxed day count had to be shortened (for example
+    /// because a booked or locked return transport fixes the trip length).
+    var wasDayLimited = false
 }
 
 struct PlanPacingService {
@@ -180,7 +183,8 @@ struct PlanPacingService {
         pace: TripPace,
         mode: TravelMode = .walking,
         constraintsByDay: [Int: TourismDayConstraints] = [:],
-        logistics: TripLogistics? = nil
+        logistics: TripLogistics? = nil,
+        maximumDayCount: Int? = nil
     ) -> RelaxedItineraryResult {
         let orderedDays = days.sorted { $0.index < $1.index }
         let stops = orderedDays.flatMap(\.stops)
@@ -195,7 +199,12 @@ struct PlanPacingService {
             constraintsByDay: constraintsByDay,
             logistics: logistics
         )
-        let targetDayCount = assessment.suggestedDayCount
+        let requestedDayCount = assessment.suggestedDayCount
+        let allowedDayCount = maximumDayCount.map {
+            min(max($0, orderedDays.count), maximumDays)
+        } ?? maximumDays
+        let targetDayCount = min(requestedDayCount, allowedDayCount)
+        let wasDayLimited = targetDayCount < requestedDayCount
         let alreadyComfortable = orderedDays.allSatisfy { $0.stops.count <= comfortableStopsPerDay }
             && assessment.longTravelDayIndices.isEmpty
             && targetDayCount == orderedDays.count
@@ -220,7 +229,8 @@ struct PlanPacingService {
 
         return RelaxedItineraryResult(
             days: result,
-            stillBusy: result.contains { $0.stops.count > comfortableStopsPerDay }
+            stillBusy: result.contains { $0.stops.count > comfortableStopsPerDay },
+            wasDayLimited: wasDayLimited
         )
     }
 }

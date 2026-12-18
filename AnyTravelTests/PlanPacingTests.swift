@@ -50,6 +50,59 @@ final class PlanPacingTests: XCTestCase {
         XCTAssertEqual(result.days.flatMap(\.stops).count, 15)
     }
 
+    func testRelaxingRespectsALockedTripLengthAndKeepsEveryStop() {
+        let days = makeDays(counts: [5, 1, 1])
+
+        let result = service.makeRelaxedItinerary(from: days, pace: .full, maximumDayCount: 3)
+
+        XCTAssertEqual(result.days.count, 3)
+        XCTAssertEqual(result.days.map { $0.stops.count }, [3, 2, 2])
+        XCTAssertEqual(result.days.flatMap(\.stops).count, 7)
+        XCTAssertTrue(result.stillBusy)
+        XCTAssertTrue(result.wasDayLimited)
+    }
+
+    func testRelaxPlanKeepsLockedReturnTransportAndDayCount() throws {
+        let suiteName = "AnyTravel.PlanPacingTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AnyTravel-PlanPacingTests-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: fileURL) }
+        let model = PlannerViewModel(
+            preferencesStore: PlannerPreferencesStore(defaults: defaults),
+            tripStore: TripStore(fileURL: fileURL)
+        )
+        model.phase = .ready
+        model.draft.destination = "苏州"
+        model.draft.dayCount = 3
+        model.draft.pace = .full
+        model.draft.logistics.startDate = Calendar.current.startOfDay(for: .now)
+        model.draft.logistics.endDate = Calendar.current.date(byAdding: .day, value: 2, to: model.draft.logistics.startDate!)
+        model.itineraryDays = makeDays(counts: [5, 1, 1])
+        let returnID = UUID()
+        let returnOption = TransportOption(
+            id: returnID, mode: .train, title: "G7008 · 苏州→上海",
+            originName: "苏州站", destinationName: "上海站", direction: .returnTrip
+        )
+        model.returnTransportOptions = [returnOption]
+        model.selectedReturnTransportID = returnID
+        model.planLocks.returnTransportID = returnID
+
+        model.relaxCurrentPlan()
+
+        XCTAssertEqual(model.draft.dayCount, 3)
+        XCTAssertEqual(model.itineraryDays.count, 3)
+        XCTAssertEqual(model.itineraryDays.flatMap(\.stops).count, 7)
+        XCTAssertEqual(model.selectedReturnTransportID, returnID)
+        XCTAssertEqual(model.returnTransportOptions.map(\.id), [returnID])
+        XCTAssertEqual(model.planLocks.returnTransportID, returnID)
+        XCTAssertEqual(model.draft.logistics.endDate, model.draft.logistics.startDate.map {
+            Calendar.current.date(byAdding: .day, value: 2, to: $0)
+        } ?? nil)
+        XCTAssertTrue(model.paceStatusMessage?.contains("不延长旅行天数") == true)
+    }
+
     private func makeDays(counts: [Int]) -> [ItineraryDay] {
         var ordinal = 0
         return counts.enumerated().map { dayIndex, count in
