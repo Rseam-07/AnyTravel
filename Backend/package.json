@@ -1,17 +1,12 @@
 {
   "name": "anytravel-pricing-node",
-  "version": "0.8.4",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Self-hosted quote aggregator for AnyTravel",
+  "description": "AnyTravel public travel planning API",
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test",
-    "login:ctrip": "node scripts/login-ctrip.mjs",
-    "login:tongcheng": "node scripts/login-tongcheng.mjs"
-  },
-  "dependencies": {
-    "playwright": "^1.55.0"
+    "test": "node --test"
   },
   "engines": {
     "node": ">=20"

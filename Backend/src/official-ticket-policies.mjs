@@ -15,3 +15,13 @@ export function officialTicketQuote(attraction, destination, visitDate, now = ne
     amountCNY: amount, unit: "perPerson", priceType: "admission", capturedAt: palace.verifiedAt, bookingURL: palace.source,
     note: `故宫官方成人大门票${amount == null ? "：旺季60元、淡季40元" : `：${amount}元/人`}，珍宝馆、钟表馆各10元另计；这是票价政策，未查询余票。须在官方渠道实名预约。未满18周岁符合官方条件者免费但仍须预约；优惠资格请复核。资料核验于2026-09-28。` };
 }
+
+export function referenceTickets(request, { now = () => new Date() } = {}) {
+  if (!request?.destination || !Array.isArray(request.attractions) || !request.attractions.length
+      || request.attractions.length > 30 || request.attractions.some(p => !p?.id || !p?.name)) {
+    throw Object.assign(new Error("invalid_attractions"), { status: 400 });
+  }
+  const quotes = request.attractions.map(place => officialTicketQuote(place, request.destination, request.visitDate, now())).filter(Boolean);
+  return { quotes, capturedAt: now().toISOString(), cached: false,
+    diagnostics: [{ provider: "official-policy", status: quotes.length ? "ok" : "no_matching_quotes", resultCount: quotes.length }] };
+}

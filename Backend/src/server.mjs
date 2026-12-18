@@ -12,7 +12,7 @@ import {
   searchAccommodationQuotes,
   searchTransportOptions
 } from "./quote-service.mjs";
-import { QunarTicketError, searchQunarTicketQuotes } from "./qunar-ticket-service.mjs";
+import { referenceTickets } from "./official-ticket-policies.mjs";
 import { createHandbookStore, HandbookError } from "./handbook-service.mjs";
 
 export function createApp({ env = process.env, webRoot = fileURLToPath(new URL("../../Web/dist", import.meta.url)) } = {}) {
@@ -34,24 +34,12 @@ const server = http.createServer(async (request, response) => {
         schemaVersion: 1,
         rollinggo: env.ROLLINGGO_API_KEY ? "configured" : "disabled",
         railway12306: "public",
-        fliggyFlights: env.FLIGGY_PUBLIC_ENABLED === "true" ? "public" : "disabled",
-        ctripPublicFlights: "public",
+        flights: "reference",
         assistant: env.DEEPSEEK_API_KEY || env.ZAI_API_KEY ? "configured" : "local",
         assistantFallback: "local-intent-v1",
         amap: env.AMAP_API_KEY ? "configured" : "public",
         amapFallback: "OpenStreetMap",
-        oneBoundCtrip: env.ONEBOUND_API_KEY && env.ONEBOUND_API_SECRET ? "configured" : "disabled",
-        ctripSession: env.CTRIP_SCRAPER_ENABLED === "true" ? "configured" : "disabled",
-        ctripFlights: (env.CTRIP_FLIGHT_SCRAPER_ENABLED ?? env.CTRIP_SCRAPER_ENABLED) === "true"
-          ? "configured"
-          : "disabled",
-        tongchengSession: env.TONGCHENG_SCRAPER_ENABLED === "true" ? "configured" : "disabled",
-        elongOpenAPI: env.ELONG_USER && env.ELONG_APP_KEY && env.ELONG_SECRET_KEY
-          ? "configured"
-          : "disabled",
-        accorOfficial: "public",
-        hiltonOfficial: "public",
-        qunarTickets: "public",
+        tickets: "reference",
         handbookSync: handbookStore ? "enabled" : "disabled",
         time: new Date().toISOString()
       });
@@ -102,13 +90,13 @@ const server = http.createServer(async (request, response) => {
     }
     if (request.method === "POST" && request.url === "/v1/quotes/tickets") {
       const body = await readJSON(request);
-      sendJSON(response, 200, await searchQunarTicketQuotes(body));
+      sendJSON(response, 200, await referenceTickets(body));
       return;
     }
     if (await serveWeb(request, response, webRoot)) return;
     sendJSON(response, 404, { error: "not_found" });
   } catch (error) {
-    const status = error instanceof HandbookError ? error.status : error instanceof RequestError || error instanceof QunarTicketError
+    const status = error instanceof HandbookError ? error.status : error instanceof RequestError
       ? 400
       : error instanceof AssistantError
         ? error.status

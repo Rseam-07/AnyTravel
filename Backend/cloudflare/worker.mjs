@@ -3,7 +3,7 @@ import { AssistantError, interpretAssistantRequest } from "../src/assistant-serv
 import { GeocodeError, geocodeCity } from "../src/geocode-service.mjs";
 import { OverpassError, searchPlacesAround } from "../src/overpass-service.mjs";
 import { RequestError, searchAccommodationCatalog, searchAccommodationQuotes, searchTransportOptions } from "../src/quote-service.mjs";
-import { QunarTicketError, searchQunarTicketQuotes } from "../src/qunar-ticket-service.mjs";
+import { referenceTickets } from "../src/official-ticket-policies.mjs";
 export { HandbookRoom } from "./handbook-room.mjs";
 
 const handlers = {
@@ -14,7 +14,7 @@ const handlers = {
   "/v1/quotes/accommodations": searchAccommodationQuotes,
   "/v1/accommodations/search": searchAccommodationCatalog,
   "/v1/quotes/transport": searchTransportOptions,
-  "/v1/quotes/tickets": searchQunarTicketQuotes
+  "/v1/quotes/tickets": referenceTickets
 };
 
 export default {
@@ -30,14 +30,11 @@ export default {
     if (origin && !origins.includes(origin)) return json({ error: "origin_not_allowed" }, 403);
     if (request.method === "GET" && url.pathname === "/health") return json({
       status: "ok", service: "anytravel-companion", schemaVersion: 1, runtime: "cloudflare-workers",
-      rollinggo: env.ROLLINGGO_API_KEY ? "configured" : "disabled", railway12306: "public", fliggyFlights: env.FLIGGY_PUBLIC_ENABLED === "true" ? "public" : "disabled", ctripPublicFlights: "public",
+      rollinggo: env.ROLLINGGO_API_KEY ? "configured" : "disabled", railway12306: "public", flights: "reference",
       assistant: env.AI || env.DEEPSEEK_API_KEY || env.ZAI_API_KEY ? "configured" : "local", assistantFallback: "local-intent-v1",
       assistantModel: env.AI ? env.WORKERS_AI_MODEL || "@cf/qwen/qwen3-30b-a3b-fp8" : undefined,
       amap: env.AMAP_API_KEY ? "configured" : "public", amapFallback: "OpenStreetMap",
-      oneBoundCtrip: env.ONEBOUND_API_KEY && env.ONEBOUND_API_SECRET ? "configured" : "disabled",
-      elongOpenAPI: env.ELONG_USER && env.ELONG_APP_KEY && env.ELONG_SECRET_KEY ? "configured" : "disabled",
-      ctripSession: "disabled", ctripFlights: "disabled", tongchengSession: "disabled",
-      accorOfficial: "public", hiltonOfficial: "public", qunarTickets: "public", handbookSync: env.HANDBOOKS ? "enabled" : "disabled",
+      tickets: "reference", handbookSync: env.HANDBOOKS ? "enabled" : "disabled",
       time: new Date().toISOString()
     });
     if (!url.pathname.startsWith("/v1/")) return json({ error: "not_found" }, 404);
@@ -58,7 +55,7 @@ export default {
       const body = await readJSON(request, 256_000);
       return json(await handler(body, env));
     } catch (error) {
-      const known = error instanceof RequestError || error instanceof QunarTicketError || error instanceof OverpassError || error instanceof GeocodeError;
+      const known = error instanceof RequestError || error instanceof OverpassError || error instanceof GeocodeError;
       const status = error.status || (known ? 400 : 500);
       return json({ error: status === 500 ? "internal_error" : error.code || error.message,
         message: error instanceof AMapError || error instanceof AssistantError ? error.message : undefined }, status);

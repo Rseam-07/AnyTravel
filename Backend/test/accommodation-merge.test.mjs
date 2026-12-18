@@ -4,9 +4,6 @@ import {
   deduplicateAccommodationQuotes,
   mergeAccommodationCatalogResults
 } from "../src/lib/accommodation-merge.mjs";
-import { listingFromOneBoundRow } from "../src/adapters/onebound-ctrip.mjs";
-import { parseCtripCatalogCards } from "../src/lib/ctrip-parser.mjs";
-import { parseTongchengCatalogCards } from "../src/lib/tongcheng-parser.mjs";
 
 const capturedAt = "2026-09-01T00:00:00.000Z";
 
@@ -84,42 +81,4 @@ test("quote dedup keeps platforms and room variants but removes duplicate offers
   ]);
   assert.equal(quotes.length, 3);
   assert.deepEqual(quotes.map((quote) => quote.amountCNY), [570, 588, 680]);
-});
-
-test("OneBound catalog never presents its date-less list price as live", () => {
-  const unpriced = listingFromOneBoundRow({
-    title: "上海滴水湖斯南格尔精选酒店",
-    num_iid: 112420466,
-    address: "水芸路128号",
-    price: "",
-    detail_url: "https://hotels.ctrip.com/hotels/112420466.html"
-  }, capturedAt);
-  const priced = listingFromOneBoundRow({
-    title: "上海东湖宾馆·悠选",
-    num_iid: 445579,
-    address: "东湖路7号",
-    price: "688",
-    detail_url: "https://hotels.ctrip.com/hotels/445579.html"
-  }, capturedAt);
-
-  assert.equal(unpriced.amountCNY, null);
-  assert.equal(unpriced.kind, "checkOnProvider");
-  assert.equal(priced.amountCNY, 688);
-  assert.equal(priced.kind, "indicative");
-});
-
-test("session card parsers produce catalog listings even before a price appears", () => {
-  const ctrip = parseCtripCatalogCards([{
-    text: "苏州吴宫泛太平洋酒店 4.8 超棒 姑苏区新市路388号 登录查看低价",
-    href: "https://hotels.ctrip.com/hotels/346290.html"
-  }], "https://hotels.ctrip.com/", capturedAt);
-  const tongcheng = parseTongchengCatalogCards([{
-    text: "苏州吴宫泛太平洋酒店\n姑苏区新市路388号\n登录查看低价",
-    href: "https://m.elong.com/hotel/detail?hotelid=9"
-  }], "https://m.elong.com/hotel/", capturedAt);
-
-  assert.equal(ctrip.length, 1);
-  assert.equal(ctrip[0].amountCNY, null);
-  assert.equal(tongcheng.length, 1);
-  assert.equal(tongcheng[0].amountCNY, null);
 });
