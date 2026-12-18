@@ -156,6 +156,7 @@ final class PlannerViewModel {
     var isCheckingHotelDetail = false
     var forecastDaysByDate: [String: TripWeatherDay] = [:]
     var weatherStatusMessage: String?
+    var pendingAutosave: SavedTrip?
     var quoteRefreshState: QuoteRefreshState = .idle
     var originResolution: DestinationResolution?
     var activeProviderPage: ProviderBrowserDestination?
@@ -188,6 +189,8 @@ final class PlannerViewModel {
     @ObservationIgnored private let liveFlightSearch: LiveFlightSearch
     @ObservationIgnored private let weatherService: TripWeatherService
     @ObservationIgnored private var weatherTask: Task<Void, Never>?
+    @ObservationIgnored private var autosaveTask: Task<Void, Never>?
+    @ObservationIgnored private let autosaveStore: PlannerAutosaveStore
     @ObservationIgnored private let fliggyFlightDirectClient: FliggyFlightDirectClient
     @ObservationIgnored private let qunarFlightDirectClient: QunarFlightDirectClient
     @ObservationIgnored private let preferencesStore: PlannerPreferencesStore
@@ -234,7 +237,8 @@ final class PlannerViewModel {
         fliggyFlightDirectClient: FliggyFlightDirectClient = FliggyFlightDirectClient(),
         qunarFlightDirectClient: QunarFlightDirectClient = QunarFlightDirectClient(),
         preferencesStore: PlannerPreferencesStore = PlannerPreferencesStore(),
-        tripStore: TripStore = TripStore()
+        tripStore: TripStore = TripStore(),
+        autosaveStore: PlannerAutosaveStore = PlannerAutosaveStore()
     ) {
         self.searchService = searchService
         self.routePlanner = routePlanner
@@ -259,6 +263,7 @@ final class PlannerViewModel {
         self.qunarFlightDirectClient = qunarFlightDirectClient
         self.preferencesStore = preferencesStore
         self.tripStore = tripStore
+        self.autosaveStore = autosaveStore
         draft = preferencesStore.applyingSavedPreferences()
         cameraPosition = .region(Self.initialRegion)
     }
@@ -620,6 +625,10 @@ final class PlannerViewModel {
             }
         }
         #endif
+
+        if phase == .destination, pendingAutosave == nil, let saved = autosaveStore.load() {
+            pendingAutosave = saved
+        }
     }
 
     #if DEBUG
@@ -1053,6 +1062,7 @@ final class PlannerViewModel {
             fitCurrentDay(animated: true)
             refreshLogisticsInBackground()
             refreshWeather()
+            scheduleAutosave()
             routeTask = Task { [weak self] in await self?.loadRoutesForSelectedDay() }
         } catch is CancellationError {
             return
@@ -1125,6 +1135,7 @@ final class PlannerViewModel {
         if let existing = planLocks.visits.firstIndex(where: { $0.placeID == place.id }) {
             planLocks.visits.remove(at: existing)
             noticeMessage = "“\(place.name)”已恢复为可调整停靠。"
+            scheduleAutosave()
             return
         }
         guard let day = itineraryDays.first(where: { $0.index == dayIndex }),
@@ -1140,6 +1151,7 @@ final class PlannerViewModel {
             )
         )
         noticeMessage = "已锁定“\(place.name)”的日期、顺序与可行时段；后续调整会绕开它。"
+        scheduleAutosave()
     }
 
     var isAccommodationLocked: Bool {
@@ -1160,6 +1172,7 @@ final class PlannerViewModel {
             planLocks.accommodationID = selectedAccommodationID
             noticeMessage = "已锁定当前住处；刷新价格只更新渠道，不会换成另一家。"
         }
+        scheduleAutosave()
     }
 
     func isTransportLocked(_ option: TransportOption) -> Bool {
@@ -1181,6 +1194,7 @@ final class PlannerViewModel {
         noticeMessage = isTransportLocked(option)
             ? "已锁定这趟\(option.journeyDirection.title)；重新核价不会替换班次。"
             : "这趟\(option.journeyDirection.title)已恢复为可替换选择。"
+        scheduleAutosave()
     }
 
     @discardableResult
@@ -2909,11 +2923,10 @@ final class PlannerViewModel {
         refreshWeather()
     }
 
-    func saveCurrentTrip() {
-        guard let destination, !itineraryDays.isEmpty else { return }
-
-        let trip = SavedTrip(
-            id: activeSavedTripID ?? UUID(),
+    private func currentTripSnapshot(id: UUID) -> SavedTrip? {
+        guard let destination, !itineraryDays.isEmpty else { return nil }
+        return SavedTrip(
+            id: id,
             title: "\(destination.title) · \(draft.dayCount)天",
             draft: draft,
             destinationCenter: destination.coordinate,
@@ -2933,10 +2946,61 @@ final class PlannerViewModel {
                 planLocks: planLocks
             )
         )
+    }
+
+    /// Keep a local snapshot of the trip in progress so a crash or accidental
+    /// close does not lose the plan. Saving to the library clears this draft.
+    private func scheduleAutosave() {
+        guard phase == .ready, destination != nil, !itineraryDays.isEmpty else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-test-ready") { return }
+        #endif
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        autosaveTask?.cancel()
+        autosaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled else { return }
+            self?.autosaveNow()
+        }
+    }
+
+    func autosaveNow() {
+        guard phase == .ready, let snapshot = currentTripSnapshot(id: UUID()) else { return }
+        try? autosaveStore.save(snapshot)
+    }
+
+    func resumePendingAutosave() {
+        guard let saved = pendingAutosave ?? autosaveStore.load() else {
+            pendingAutosave = nil
+            return
+        }
+        pendingAutosave = nil
+        loadSavedTrip(saved)
+        activeSavedTripID = nil
+        autosaveStore.clear()
+        noticeMessage = "已恢复上次未保存的行程；保存后会进入旅册。"
+    }
+
+    func discardPendingAutosave() {
+        autosaveTask?.cancel()
+        pendingAutosave = nil
+        autosaveStore.clear()
+    }
+
+    private func clearAutosave() {
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        pendingAutosave = nil
+        autosaveStore.clear()
+    }
+
+    func saveCurrentTrip() {
+        guard let trip = currentTripSnapshot(id: activeSavedTripID ?? UUID()) else { return }
 
         do {
             try tripStore.save(trip)
             activeSavedTripID = trip.id
+            clearAutosave()
             noticeMessage = "这段旅程已收进本机旅册。"
             saveFeedbackTrigger += 1
         } catch {
@@ -2990,6 +3054,7 @@ final class PlannerViewModel {
         revealTask?.cancel()
         activeSavedTripID = trip.id
         clearHotelDetail()
+        clearAutosave()
         assistantHistory = []
         draft = trip.draft
         itineraryDays = PricingBackendClient.clearingTicketQuotes(in: trip.days)
@@ -3725,6 +3790,7 @@ final class PlannerViewModel {
         if selectedAccommodationID != option.id { clearHotelDetail() }
         selectedAccommodationID = option.id
         manuallySelectedAccommodationID = option.id
+        scheduleAutosave()
         if transfersExistingLock { planLocks.accommodationID = option.id }
         selectedPlaceID = nil
         if fixedTransportID(for: .returnTrip) == nil {
@@ -3792,6 +3858,7 @@ final class PlannerViewModel {
         }
         focusedTransportDirection = option.journeyDirection
         manuallySelectedTransport[option.journeyDirection] = option.id
+        scheduleAutosave()
         if option.journeyDirection == .returnTrip {
             selectedReturnTransportID = option.id
             if planLocks.returnTransportID != nil { planLocks.returnTransportID = option.id }
@@ -3867,11 +3934,13 @@ final class PlannerViewModel {
             planLocks.outboundTransportID = itemID
         }
         noticeMessage = "已记录为你在外部平台完成的预订；库存与付款仍以原平台订单为准。"
+        scheduleAutosave()
     }
 
     func removeBookingConfirmation(kind: BookingItemKind, itemID: UUID) {
         bookingConfirmations.removeAll { $0.kind == kind && $0.itemID == itemID }
         noticeMessage = "已撤销预订确认，当前选择仍然保留。"
+        scheduleAutosave()
     }
 
     func setTransportDirectionFocus(_ direction: TransportDirection) {
@@ -3954,6 +4023,7 @@ final class PlannerViewModel {
 
     func persistPlanningDefaults() {
         preferencesStore.save(from: draft)
+        scheduleAutosave()
     }
 
     private func clearLocalTransfers() {
@@ -4307,6 +4377,7 @@ final class PlannerViewModel {
     func reset() {
         planningRequestID = UUID()
         clearHotelDetail()
+        clearAutosave()
         weatherTask?.cancel()
         forecastDaysByDate = [:]
         weatherStatusMessage = nil
@@ -4449,6 +4520,7 @@ final class PlannerViewModel {
         quoteRefreshState = .stale("景点分布变了，住处距离与接驳方式需要重新丈量。")
         itineraryNeedsLogisticsRefresh = true
         fitCurrentDay(animated: true)
+        scheduleAutosave()
 
         guard refreshRoute else { return }
         routeTask?.cancel()

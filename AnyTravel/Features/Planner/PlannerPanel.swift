@@ -80,6 +80,38 @@ struct PlannerPanel: View {
         }
     }
 
+    private func autosaveResumeCard(_ trip: SavedTrip) -> some View {
+        let stops = trip.days.reduce(0) { $0 + $1.stops.count }
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("上次还有一份未保存的行程", systemImage: "clock.arrow.circlepath")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AnyTravelPalette.routeDark)
+            Text("\(trip.title) · \(stops)个地点。可以继续规划，或丢弃后重新开始。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("继续这份行程") { model.resumePendingAutosave() }
+                    .font(.caption.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("autosave-resume")
+                Button("丢弃") { model.discardPendingAutosave() }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("autosave-discard")
+            }
+            .buttonStyle(AnyTravelPressStyle())
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AnyTravelPalette.route.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(AnyTravelPalette.route.opacity(0.18), lineWidth: 1)
+        }
+    }
+
     private var handle: some View {
         Color.clear
             .frame(height: 20)
@@ -204,6 +236,10 @@ struct PlannerPanel: View {
                     .foregroundStyle(AnyTravelPalette.route)
                 Text("下一次旅行，你想前往哪里？")
                     .font(.title2.bold())
+            }
+
+            if let pending = model.pendingAutosave {
+                autosaveResumeCard(pending)
             }
 
             VStack(alignment: .leading, spacing: 7) {

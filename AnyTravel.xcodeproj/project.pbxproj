@@ -26,6 +26,7 @@
 		2C9F312BE7B600D9DE74B624 /* RollingGoDirectClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5BB6208705D557AD54EB1CA /* RollingGoDirectClientTests.swift */; };
 		2CFCED69751E67221E0020C1 /* CompletePlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE7205A4429DDD1E2DEB8827 /* CompletePlanTests.swift */; };
 		31CD090CE4E030F848619709 /* AttractionSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26B0D5605539FC81ECE5F445 /* AttractionSelectionView.swift */; };
+		336BBC27C4E8FF8C7498FDE0 /* PlannerAutosaveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 871F6BDD3521F0CF0F1EADBD /* PlannerAutosaveTests.swift */; };
 		346D4877C886C4392D62EA64 /* trip-optimizer-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 586CC390B9C92693619C3D42 /* trip-optimizer-LICENSE.txt */; };
 		3492409978593094B79AF917 /* PlanPacingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA21B2A889F7EAC5B340FF45 /* PlanPacingService.swift */; };
 		36219E7C016E0AD621A73745 /* HiltonOfficialDirectClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8E95FBC2C743BFF1E595FC2 /* HiltonOfficialDirectClientTests.swift */; };
@@ -49,6 +50,7 @@
 		79848EF49169FDF5AC260CF6 /* DomesticGuideKnowledgeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B50D289AEF2D332A91FD2A5 /* DomesticGuideKnowledgeStore.swift */; };
 		7A636E096AC05DD145055CD7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0833DB3FB378275BAD135517 /* PrivacyInfo.xcprivacy */; };
 		7F729742D61E815564ADFDC4 /* TourMind-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5780F6292828EF966420130C /* TourMind-LICENSE.txt */; };
+		856D1B325CC66CB6C48421D9 /* PlannerAutosaveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80E8543B0B74EFA1E8A4596F /* PlannerAutosaveStore.swift */; };
 		8601623816B3076C76FC309A /* PlanPacingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E45621319317C89329BC05E /* PlanPacingTests.swift */; };
 		8960F02004C65CFD839977E3 /* TripModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7708700674772FD51B6B009B /* TripModels.swift */; };
 		8AAB4ABAE43731717E677801 /* PlannerIntentParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37CC688AEBC1168F00CFAE1C /* PlannerIntentParser.swift */; };
@@ -163,9 +165,11 @@
 		7BB63E34BB9911E0C20BBB33 /* NetworkIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkIdentity.swift; sourceTree = "<group>"; };
 		7E1BA5E4E73876D044EE4E22 /* ProviderSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderSessionStore.swift; sourceTree = "<group>"; };
 		7E45621319317C89329BC05E /* PlanPacingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanPacingTests.swift; sourceTree = "<group>"; };
+		80E8543B0B74EFA1E8A4596F /* PlannerAutosaveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerAutosaveStore.swift; sourceTree = "<group>"; };
 		83227C85CC84557CDC90A970 /* LivePricingSmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePricingSmokeTests.swift; sourceTree = "<group>"; };
 		85483BC8AD5BDB87C5606E62 /* SavedTripsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedTripsView.swift; sourceTree = "<group>"; };
 		86557FF7C0315DE04ADCE2EF /* NativeTransportOptionMergerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTransportOptionMergerTests.swift; sourceTree = "<group>"; };
+		871F6BDD3521F0CF0F1EADBD /* PlannerAutosaveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerAutosaveTests.swift; sourceTree = "<group>"; };
 		876D736949B41CD5A8360352 /* LogisticsSearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogisticsSearchService.swift; sourceTree = "<group>"; };
 		8B256E53C0BF917818B5DA2A /* PlanExportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanExportService.swift; sourceTree = "<group>"; };
 		91F2F27E05BE3FE278963E8A /* TravelAssistantClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelAssistantClientTests.swift; sourceTree = "<group>"; };
@@ -261,6 +265,7 @@
 		345109641D232A64A1FBC802 /* Persistence */ = {
 			isa = PBXGroup;
 			children = (
+				80E8543B0B74EFA1E8A4596F /* PlannerAutosaveStore.swift */,
 				1F42C399F6265C1940FABF05 /* PlannerPreferencesStore.swift */,
 				7E1BA5E4E73876D044EE4E22 /* ProviderSessionStore.swift */,
 				33F0814EAF574D611AA6271F /* TripStore.swift */,
@@ -342,6 +347,7 @@
 				83227C85CC84557CDC90A970 /* LivePricingSmokeTests.swift */,
 				86557FF7C0315DE04ADCE2EF /* NativeTransportOptionMergerTests.swift */,
 				0CC25C25CD88B6A187F115E3 /* PlanExportTests.swift */,
+				871F6BDD3521F0CF0F1EADBD /* PlannerAutosaveTests.swift */,
 				F817F76F85D54181770934B6 /* PlannerIntentParserTests.swift */,
 				7E45621319317C89329BC05E /* PlanPacingTests.swift */,
 				0C847BE872495F8B2E471121 /* PricingBackendClientTests.swift */,
@@ -592,6 +598,7 @@
 				150F8E02994652C93407AE77 /* OnboardingView.swift in Sources */,
 				1348DBC8AD830CDD528E8C07 /* PlanExportService.swift in Sources */,
 				3492409978593094B79AF917 /* PlanPacingService.swift in Sources */,
+				856D1B325CC66CB6C48421D9 /* PlannerAutosaveStore.swift in Sources */,
 				212AD4BFD2F99C9D2FDA6D07 /* PlannerChrome.swift in Sources */,
 				8AAB4ABAE43731717E677801 /* PlannerIntentParser.swift in Sources */,
 				3688EFDAC50BA86821793C22 /* PlannerMapView.swift in Sources */,
@@ -636,6 +643,7 @@
 				50854096FC7923D527467381 /* NativeTransportOptionMergerTests.swift in Sources */,
 				FAA4410387D5D92EFAFAE0D9 /* PlanExportTests.swift in Sources */,
 				8601623816B3076C76FC309A /* PlanPacingTests.swift in Sources */,
+				336BBC27C4E8FF8C7498FDE0 /* PlannerAutosaveTests.swift in Sources */,
 				17AB40509E0C22B972F08D05 /* PlannerIntentParserTests.swift in Sources */,
 				B072F9D5DF34787968001A8D /* PricingBackendClientTests.swift in Sources */,
 				72D386A6B96F30B22566C974 /* QunarFlightDirectClientTests.swift in Sources */,
