@@ -3123,6 +3123,16 @@ final class PlannerViewModel {
         }
     }
 
+    func clearAllSavedTrips() {
+        do {
+            try tripStore.clearAll()
+            activeSavedTripID = nil
+            noticeMessage = "本机旅册与最近删除已清空。"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func permanentlyDeleteTrip(_ trip: SavedTrip) {
         do {
             try tripStore.permanentlyDelete(trip)

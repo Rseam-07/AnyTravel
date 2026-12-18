@@ -108,6 +108,20 @@ final class TripStore {
         }
     }
 
+    func clearAll() throws {
+        let previousTrips = trips
+        let previousDeleted = deletedTrips
+        trips = []
+        deletedTrips = []
+        do {
+            try persist()
+        } catch {
+            trips = previousTrips
+            deletedTrips = previousDeleted
+            throw error
+        }
+    }
+
     func permanentlyDelete(_ trip: SavedTrip) throws {
         let previousDeleted = deletedTrips
         deletedTrips.removeAll { $0.id == trip.id }

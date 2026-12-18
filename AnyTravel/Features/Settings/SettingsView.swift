@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var customAPIKey = ""
     @State private var assistantCheckResult: String?
     @State private var checkingAssistant = false
+    @State private var clearingTrips = false
 
     var body: some View {
         NavigationStack {
@@ -205,6 +206,24 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        DataPrivacyView()
+                    } label: {
+                        Label("数据与隐私", systemImage: "hand.raised")
+                    }
+                    Button(role: .destructive) {
+                        clearingTrips = true
+                    } label: {
+                        Label("清除本机旅册与最近删除", systemImage: "trash")
+                    }
+                    .disabled(model.tripStore.trips.isEmpty && model.tripStore.deletedTrips.isEmpty)
+                } header: {
+                    Text("数据与隐私")
+                } footer: {
+                    Text("旅册、预订备注与实付金额只保存在这台设备；清除前会再次确认。")
+                }
+
+                Section {
                     Link(destination: URL(string: "https://www.openstreetmap.org/copyright")!) {
                         Label("OpenStreetMap 地图与地点", systemImage: "map")
                     }
@@ -240,5 +259,36 @@ struct SettingsView: View {
         .sheet(item: $activeProvider) { provider in
             ProviderLoginView(provider: provider, sessionStore: sessionStore)
         }
+        .alert("清除本机旅册与最近删除？", isPresented: $clearingTrips) {
+            Button("清除", role: .destructive) {
+                model.clearAllSavedTrips()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会立即删除这台设备上的全部已保存行程、历史版本和最近删除；不会影响你已在外部平台完成的预订。")
+        }
+    }
+}
+
+private struct DataPrivacyView: View {
+    var body: some View {
+        List {
+            Section("保存在这台设备") {
+                Text("已保存行程（地点、时间、已选住处与班次）、最多 5 个历史版本、最近删除 30 天、默认偏好，以及你在确认预订时填写的备注和实付金额。")
+                Text("自定义模型的 API Key 只存入系统钥匙串；页面不会回显完整密钥。")
+            }
+            Section("会离开设备的内容") {
+                Text("查询住宿、铁路、航班与门票时，会向默认报价服务或对应渠道发送目的地、日期、人数、房间数与儿童年龄等查询条件。")
+                Text("智能向导会收到你输入的话和当前行程上下文（含景点名、日期、人数、预算、兴趣与最近 3 轮对话）。若选择自定义模型，这些内容会发送到你所填写的服务地址。")
+                Text("天气会把目的地坐标发送给 Open-Meteo；地图与地点检索使用 Apple 地图，必要时经伴随服务补充高德或 OpenStreetMap 数据。")
+                Text("预订备注与 API Key 不会作为报价查询条件发送给酒店或交通渠道；预订备注也不会写入 PDF、Excel 或日历文件。你在确认预订时填写的实付金额会显示在费用页，并随费用明细进入导出文件。")
+            }
+            Section("删除与分享") {
+                Text("旅册里的删除会先进入最近删除，保留 30 天后自动清理，可随时恢复或彻底删除。")
+                Text("PDF、Excel 与日历文件只会写入你主动导出时页面上的行程与费用内容；导出后由你选择分享对象。当前版本不提供 iOS 云同步。")
+            }
+        }
+        .navigationTitle("数据与隐私")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

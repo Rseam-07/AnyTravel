@@ -369,6 +369,35 @@ final class TripStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testClearAllRemovesActiveAndTrashedTrips() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let fileURL = directory.appendingPathComponent("trips.json")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let active = SavedTrip(
+            title: "保留中的行程", draft: TripDraft(destination: "苏州"),
+            destinationCenter: Coordinate(latitude: 31.3, longitude: 120.6), days: []
+        )
+        let trashed = SavedTrip(
+            title: "最近删除的行程", draft: TripDraft(destination: "杭州"),
+            destinationCenter: Coordinate(latitude: 30.27, longitude: 120.15), days: []
+        )
+        let store = TripStore(fileURL: fileURL)
+        try store.save(active)
+        try store.save(trashed)
+        try store.delete(trashed)
+        XCTAssertEqual(store.trips.count, 1)
+        XCTAssertEqual(store.deletedTrips.count, 1)
+
+        try store.clearAll()
+        XCTAssertTrue(store.trips.isEmpty)
+        XCTAssertTrue(store.deletedTrips.isEmpty)
+        let reloaded = TripStore(fileURL: fileURL)
+        XCTAssertTrue(reloaded.trips.isEmpty)
+        XCTAssertTrue(reloaded.deletedTrips.isEmpty)
+    }
+
+    @MainActor
     func testFailedWriteDoesNotLeaveAPhantomSavedTrip() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
