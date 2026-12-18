@@ -26,7 +26,7 @@ struct SavedTripsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if model.tripStore.trips.isEmpty {
+                if model.tripStore.trips.isEmpty && model.tripStore.deletedTrips.isEmpty {
                     ContentUnavailableView(
                         "旅册还是空白",
                         systemImage: "book.closed",
@@ -107,25 +107,22 @@ struct SavedTripsView: View {
                 get: { pendingRemoval != nil },
                 set: { if !$0 { pendingRemoval = nil } }
             ),
-            titleVisibility: .visible
-        ) {
-            if let removal = pendingRemoval {
-                switch removal {
-                case let .moveToTrash(trip):
-                    Button("移到最近删除", role: .destructive) {
-                        model.deleteSavedTrip(trip)
-                        pendingRemoval = nil
-                    }
-                case let .permanentlyDelete(trip):
-                    Button("彻底删除", role: .destructive) {
-                        model.permanentlyDeleteTrip(trip)
-                        pendingRemoval = nil
-                    }
+            titleVisibility: .visible,
+            presenting: pendingRemoval
+        ) { removal in
+            switch removal {
+            case let .moveToTrash(trip):
+                Button("移到最近删除", role: .destructive) {
+                    model.deleteSavedTrip(trip)
+                }
+            case let .permanentlyDelete(trip):
+                Button("彻底删除", role: .destructive) {
+                    model.permanentlyDeleteTrip(trip)
                 }
             }
-            Button("取消", role: .cancel) { pendingRemoval = nil }
-        } message: {
-            Text(pendingRemovalMessage)
+            Button("取消", role: .cancel) {}
+        } message: { removal in
+            Text(removalMessage(removal))
         }
     }
 }
@@ -139,11 +136,10 @@ extension SavedTripsView {
         }
     }
 
-    private var pendingRemovalMessage: String {
-        switch pendingRemoval {
+    private func removalMessage(_ removal: TripRemoval) -> String {
+        switch removal {
         case .moveToTrash: "会先进入最近删除，保留 30 天后自动清理，也可在列表里恢复或彻底删除。"
         case .permanentlyDelete: "彻底删除后无法从这台设备恢复。"
-        case nil: ""
         }
     }
 }

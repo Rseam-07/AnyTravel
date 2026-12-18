@@ -598,6 +598,9 @@ final class PlannerViewModel {
         }
 
         if ProcessInfo.processInfo.arguments.contains("--ui-test-ready") {
+            if ProcessInfo.processInfo.arguments.contains("--ui-test-fresh-library") {
+                try? tripStore.clearAll()
+            }
             if ProcessInfo.processInfo.arguments.contains("--ui-test-live-flight") {
                 seedUITestLiveFlightTrip()
             } else {

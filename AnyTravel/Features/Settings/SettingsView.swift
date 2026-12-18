@@ -211,6 +211,7 @@ struct SettingsView: View {
                     } label: {
                         Label("数据与隐私", systemImage: "hand.raised")
                     }
+                    .accessibilityIdentifier("data-privacy-link")
                     Button(role: .destructive) {
                         clearingTrips = true
                     } label: {

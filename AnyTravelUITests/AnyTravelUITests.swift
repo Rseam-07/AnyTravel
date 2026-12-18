@@ -594,4 +594,88 @@ final class AnyTravelUITests: XCTestCase {
         settingsButton.tap()
         XCTAssertTrue(app.navigationBars["旅途偏好与价格渠道"].waitForExistence(timeout: 3))
     }
+
+    func testReadinessChecklistListsActionableItems() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--skip-onboarding", "--ui-test-ready"]
+        app.launch()
+        let summary = app.buttons["trip-readiness-summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        XCTAssertTrue(summary.label.contains("出发检查"))
+        summary.tap()
+        XCTAssertTrue(app.navigationBars["出发检查"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["按实际日期、已选与已确认的状态计算"].exists)
+        XCTAssertTrue(app.staticTexts["出发日期"].exists)
+        XCTAssertTrue(app.staticTexts["住处"].exists)
+        XCTAssertTrue(app.staticTexts["门票与预约"].exists)
+        XCTAssertTrue(app.buttons["暂不需要"].firstMatch.waitForExistence(timeout: 2))
+        app.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["trip-readiness-summary"].waitForExistence(timeout: 3))
+    }
+
+    func testDeletedSavedTripCanBeRestoredFromRecentlyDeleted() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--skip-onboarding", "--ui-test-ready", "--ui-test-fresh-library"]
+        app.launch()
+        let save = app.buttons["保存"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        XCTAssertTrue(app.staticTexts["这段旅程已收进本机旅册。"].waitForExistence(timeout: 3))
+        let library = app.buttons["已保存行程"]
+        library.tap()
+        XCTAssertTrue(app.navigationBars["我的旅册"].waitForExistence(timeout: 3))
+        let trip = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "苏州市 · 3天")).firstMatch
+        XCTAssertTrue(trip.waitForExistence(timeout: 3))
+        trip.swipeLeft()
+        let delete = app.buttons["删除"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 2))
+        delete.tap()
+        let confirm = app.buttons["移到最近删除"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["最近删除（保留 30 天）"].waitForExistence(timeout: 3))
+        let restore = app.buttons["恢复"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 2))
+        restore.tap()
+        XCTAssertFalse(app.staticTexts["最近删除（保留 30 天）"].waitForExistence(timeout: 1))
+        XCTAssertTrue(trip.waitForExistence(timeout: 3))
+    }
+
+    func testDataPrivacyPageIsReachableFromSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--skip-onboarding", "--ui-test-ready", "--ui-test-settings"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["旅途偏好与价格渠道"].waitForExistence(timeout: 5))
+        let link = app.buttons["data-privacy-link"]
+        for _ in 0..<4 where !link.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(link.waitForExistence(timeout: 3))
+        link.tap()
+        XCTAssertTrue(app.navigationBars["数据与隐私"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["保存在这台设备"].exists)
+        XCTAssertTrue(app.staticTexts["会离开设备的内容"].exists)
+        app.swipeUp()
+        XCTAssertTrue(
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "不提供 iOS 云同步")).firstMatch
+                .waitForExistence(timeout: 3)
+        )
+    }
+
+    func testShareContentExplanationSheetOpensFromExportMenu() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--skip-onboarding", "--ui-test-ready"]
+        app.launch()
+        let menu = app.buttons["plan-export-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let explanation = app.buttons["分享内容说明…"]
+        XCTAssertTrue(explanation.waitForExistence(timeout: 3))
+        explanation.tap()
+        XCTAssertTrue(app.navigationBars["分享内容说明"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["不会写入"].exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "费用与预算明细")).firstMatch.exists)
+        app.buttons["完成"].firstMatch.tap()
+    }
+
 }
