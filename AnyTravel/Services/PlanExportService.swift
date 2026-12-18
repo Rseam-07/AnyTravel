@@ -33,6 +33,8 @@ struct PlanExportPayload: Sendable {
     let returnTransfer: LocalTransferOption?
     let expenses: [ExpenseLine]
     let generatedAt: Date
+    /// When false, the expenses block is omitted from PDF and Excel exports.
+    var includeExpenses: Bool = true
 
     var totalExpenseCNY: Int { expenses.reduce(0) { $0 + $1.amountCNY } }
     var confirmedExpenseCNY: Int { expenses.filter { $0.source == .confirmed }.reduce(0) { $0 + $1.amountCNY } }
@@ -360,7 +362,7 @@ private final class PlanPDFDocument {
         for day in payload.days { draw(day: day) }
         drawAccommodation()
         drawTransport()
-        drawExpenses()
+        if payload.includeExpenses { drawExpenses() }
         drawFooter()
     }
 

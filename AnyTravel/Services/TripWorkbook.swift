@@ -10,6 +10,7 @@ nonisolated struct TripWorkbook: Sendable {
     let expenses: [ExpenseLine]
     let sources: [String]
     let days: [PlanExportDay]
+    let includesExpenses: Bool
 
     @MainActor init(_ payload: PlanExportPayload) {
         title = payload.title
@@ -18,6 +19,7 @@ nonisolated struct TripWorkbook: Sendable {
         expenses = payload.expenses
         sources = payload.expenses.map { $0.source.title }
         days = payload.days
+        includesExpenses = payload.includeExpenses
     }
 
     @concurrent func write(to url: URL) async throws -> URL {
@@ -27,8 +29,10 @@ nonisolated struct TripWorkbook: Sendable {
         guard let book = workbook_new(temp.path) else { throw PlanExportError.cannotCreateFile }
         var closed = false
         defer { if !closed { workbook_close(book) } }
-        guard let sheet = workbook_add_worksheet(book, "旅行预算"),
-              let schedule = workbook_add_worksheet(book, "每日行程"),
+        typealias Sheet = UnsafeMutablePointer<lxw_worksheet>
+        let budgetSheet: Sheet? = includesExpenses ? workbook_add_worksheet(book, "旅行预算") : nil
+        if includesExpenses, budgetSheet == nil { throw PlanExportError.cannotCreateFile }
+        guard let schedule = workbook_add_worksheet(book, "每日行程"),
               let header = workbook_add_format(book), let body = workbook_add_format(book),
               let money = workbook_add_format(book), let input = workbook_add_format(book)
         else { throw PlanExportError.cannotCreateFile }
@@ -45,44 +49,46 @@ nonisolated struct TripWorkbook: Sendable {
         func check(_ code: lxw_error) throws {
             guard code == LXW_NO_ERROR else { throw PlanExportError.cannotCreateFile }
         }
-        typealias Sheet = UnsafeMutablePointer<lxw_worksheet>
         func row(_ target: Sheet, _ index: UInt32, _ strings: [String], heading: Bool = false) throws {
             try check(worksheet_set_row(target, index, heading ? 24 : 44, nil))
             for (column, value) in strings.enumerated() where !value.isEmpty {
                 try check(worksheet_write_string(target, index, UInt16(column), value, heading ? header : body))
             }
         }
-        for (target, widths) in [(sheet, [24.0, 18, 19, 56, 36]), (schedule, [18, 20, 34, 69])] {
-            for (index, width) in widths.enumerated() {
-                try check(worksheet_set_column(target, UInt16(index), UInt16(index), width, nil))
+        if let sheet = budgetSheet {
+            for (index, width) in [24.0, 18, 19, 56, 36].enumerated() {
+                try check(worksheet_set_column(sheet, UInt16(index), UInt16(index), width, nil))
+            }
+            try row(sheet, 0, ["AnyTravel", "", "", title], heading: true)
+            try row(sheet, 1, ["同行人数", "", "", "蓝色金额可以修改。调整人数只影响总预算和人均分摊，原报价需另行复核。"])
+            try check(worksheet_write_number(sheet, 1, 1, Double(travelers), nil))
+            try row(sheet, 2, ["人均预算", "", "", "人民币，含预算预留。待核项目请在预订前确认。"])
+            try check(worksheet_write_number(sheet, 2, 1, Double(budget), input))
+            try row(sheet, 3, ["费用项目", "全员金额", "导出时来源", "计价说明", "待核项目"], heading: true)
+            worksheet_freeze_panes(sheet, 4, 1)
+            for (index, item) in expenses.enumerated() {
+                let r = UInt32(index + 4)
+                try row(sheet, r, [item.title, "", sources[index], item.detail, item.unpricedComponents.joined(separator: "、")])
+                try check(worksheet_write_number(sheet, r, 1, Double(item.amountCNY), input))
+            }
+            let sumRow = expenses.count + 5
+            let total = expenses.reduce(0.0) { $0 + Double($1.amountCNY) }
+            let confirmed = expenses.filter { $0.source == .confirmed }.reduce(0.0) { $0 + Double($1.amountCNY) }
+            let range = "B5:B\(sumRow - 1)"
+            let summaries: [(String, String, Double)] = [
+                ("计划合计", expenses.isEmpty ? "=0" : "=SUM(\(range))", total),
+                ("人均计划", "=IF(B2>0,B\(sumRow)/B2,0)", total / Double(travelers)),
+                ("已确认支出", expenses.isEmpty ? "=0" : "=SUMIF(C5:C\(sumRow - 1),\"已确认支出\",\(range))", confirmed),
+                ("预算余额", "=B2*B3-B\(sumRow)", Double(budget) * Double(travelers) - total)
+            ]
+            for (offset, summary) in summaries.enumerated() {
+                let r = UInt32(sumRow - 1 + offset)
+                try row(sheet, r, [summary.0], heading: true)
+                try check(worksheet_write_formula_num(sheet, r, 1, summary.1, money, summary.2))
             }
         }
-        try row(sheet, 0, ["AnyTravel", "", "", title], heading: true)
-        try row(sheet, 1, ["同行人数", "", "", "蓝色金额可以修改。调整人数只影响总预算和人均分摊，原报价需另行复核。"])
-        try check(worksheet_write_number(sheet, 1, 1, Double(travelers), nil))
-        try row(sheet, 2, ["人均预算", "", "", "人民币，含预算预留。待核项目请在预订前确认。"])
-        try check(worksheet_write_number(sheet, 2, 1, Double(budget), input))
-        try row(sheet, 3, ["费用项目", "全员金额", "导出时来源", "计价说明", "待核项目"], heading: true)
-        worksheet_freeze_panes(sheet, 4, 1)
-        for (index, item) in expenses.enumerated() {
-            let r = UInt32(index + 4)
-            try row(sheet, r, [item.title, "", sources[index], item.detail, item.unpricedComponents.joined(separator: "、")])
-            try check(worksheet_write_number(sheet, r, 1, Double(item.amountCNY), input))
-        }
-        let sumRow = expenses.count + 5
-        let total = expenses.reduce(0.0) { $0 + Double($1.amountCNY) }
-        let confirmed = expenses.filter { $0.source == .confirmed }.reduce(0.0) { $0 + Double($1.amountCNY) }
-        let range = "B5:B\(sumRow - 1)"
-        let summaries: [(String, String, Double)] = [
-            ("计划合计", expenses.isEmpty ? "=0" : "=SUM(\(range))", total),
-            ("人均计划", "=IF(B2>0,B\(sumRow)/B2,0)", total / Double(travelers)),
-            ("已确认支出", expenses.isEmpty ? "=0" : "=SUMIF(C5:C\(sumRow - 1),\"已确认支出\",\(range))", confirmed),
-            ("预算余额", "=B2*B3-B\(sumRow)", Double(budget) * Double(travelers) - total)
-        ]
-        for (offset, summary) in summaries.enumerated() {
-            let r = UInt32(sumRow - 1 + offset)
-            try row(sheet, r, [summary.0], heading: true)
-            try check(worksheet_write_formula_num(sheet, r, 1, summary.1, money, summary.2))
+        for (index, width) in [18.0, 20, 34, 69].enumerated() {
+            try check(worksheet_set_column(schedule, UInt16(index), UInt16(index), width, nil))
         }
         try row(schedule, 0, ["日期", "时间", "安排", "地点与说明"], heading: true)
         worksheet_freeze_panes(schedule, 1, 1)

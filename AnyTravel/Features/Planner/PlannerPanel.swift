@@ -11,6 +11,8 @@ struct PlannerPanel: View {
     @State private var selectedTransportDirection: TransportDirection = .outbound
     @State private var bookingEditor: BookingEditor?
     @State private var readinessPresented = false
+    @State private var sharePreviewPresented = false
+    @AppStorage("AnyTravelExportIncludesExpenses") private var exportIncludesExpenses = true
     @State private var bookingNote = ""
     @State private var bookingAmount = ""
     @FocusState private var destinationFocused: Bool
@@ -52,6 +54,9 @@ struct PlannerPanel: View {
         .animation(AnyTravelMotion.settle(reduceMotion: reduceMotion), value: model.phase)
         .sheet(isPresented: $readinessPresented) {
             TripReadinessChecklistView(model: model)
+        }
+        .sheet(isPresented: $sharePreviewPresented) {
+            ShareContentPreviewView(includeExpenses: $exportIncludesExpenses)
         }
         .alert(
             "确认已在外部平台预订",
@@ -697,27 +702,35 @@ struct PlannerPanel: View {
 
                 Menu {
                     Button {
-                        model.exportCurrentPlan(.pdf)
+                        model.exportCurrentPlan(.pdf, includeExpenses: exportIncludesExpenses)
                     } label: {
                         Label("分享完整 PDF", systemImage: "doc.richtext")
                     }
                     Button {
-                        model.exportCurrentPlan(.workbook)
+                        model.exportCurrentPlan(.workbook, includeExpenses: exportIncludesExpenses)
                     } label: {
                         Label("导出 Excel 行程和预算表", systemImage: "tablecells")
                     }
                     Button {
-                        model.exportCurrentPlan(.calendar)
+                        model.exportCurrentPlan(.calendar, includeExpenses: exportIncludesExpenses)
                     } label: {
                         Label("导出日历文件", systemImage: "calendar.badge.plus")
                     }
                     .disabled(!model.canExportCalendar)
                     Button {
-                        model.exportCurrentPlan(.pdfAndCalendar)
+                        model.exportCurrentPlan(.pdfAndCalendar, includeExpenses: exportIncludesExpenses)
                     } label: {
                         Label("PDF 与日历一起带走", systemImage: "square.and.arrow.up.on.square")
                     }
                     .disabled(!model.canExportCalendar)
+                    Divider()
+                    Toggle("导出包含费用与预算", isOn: $exportIncludesExpenses)
+                        .accessibilityIdentifier("export-include-expenses")
+                    Button {
+                        sharePreviewPresented = true
+                    } label: {
+                        Label("分享内容说明…", systemImage: "eye")
+                    }
                 } label: {
                     Group {
                         if model.isExportingPlan {
@@ -2672,6 +2685,46 @@ private struct TripReadinessChecklistView: View {
         case .ready: AnyTravelPalette.route
         case .actionable: AnyTravelPalette.warm
         case .skipped: .secondary
+        }
+    }
+}
+
+
+private struct ShareContentPreviewView: View {
+    @Binding var includeExpenses: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("会写入文件") {
+                    Label("每日时间表、地点名称与地址", systemImage: "calendar.day.timeline.left")
+                    Label("已选住宿、去返程交通与接驳（如有）", systemImage: "bed.double")
+                    Label(
+                        includeExpenses ? "费用与预算明细（含已确认实付金额）" : "费用与预算明细（当前不含）",
+                        systemImage: "yensign.circle"
+                    )
+                }
+                Section {
+                    Toggle("导出包含费用与预算明细", isOn: $includeExpenses)
+                    Text("关闭后，PDF 会省略费用页，Excel 只保留“每日行程”表；日历文件本来就不含费用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Section("不会写入") {
+                    Text("预订备注、订单尾号、助手 API Key 与内置服务密钥不会进入这些文件。")
+                }
+                Section("导出之后") {
+                    Text("文件交给系统分享面板，由你选择发给谁。当前版本不提供 iOS 云同步或在线只读链接。")
+                }
+            }
+            .navigationTitle("分享内容说明")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
         }
     }
 }

@@ -2941,7 +2941,7 @@ final class PlannerViewModel {
         }
     }
 
-    func exportCurrentPlan(_ format: PlanExportFormat) {
+    func exportCurrentPlan(_ format: PlanExportFormat, includeExpenses: Bool = true) {
         guard phase == .ready, !itineraryDays.isEmpty else {
             errorMessage = PlanExportError.noItinerary.localizedDescription
             return
@@ -2952,7 +2952,7 @@ final class PlannerViewModel {
         }
 
         exportTask?.cancel()
-        let payload = currentExportPayload()
+        let payload = currentExportPayload(includeExpenses: includeExpenses)
         isExportingPlan = true
         exportStatusMessage = switch format {
         case .workbook: "正在生成行程和预算表"
@@ -3058,7 +3058,7 @@ final class PlannerViewModel {
         refreshWeather()
     }
 
-    private func currentExportPayload() -> PlanExportPayload {
+    private func currentExportPayload(includeExpenses: Bool = true) -> PlanExportPayload {
         let exportDays = itineraryDays.map { day in
             let date = plannedDate(for: day.index)
             let segments = (routesByDay[day.index] ?? []).compactMap { leg in
@@ -3082,7 +3082,8 @@ final class PlannerViewModel {
             outboundTransfer: selectedOutboundTransfer,
             returnTransfer: selectedReturnTransfer,
             expenses: expenseLines,
-            generatedAt: .now
+            generatedAt: .now,
+            includeExpenses: includeExpenses
         )
     }
 

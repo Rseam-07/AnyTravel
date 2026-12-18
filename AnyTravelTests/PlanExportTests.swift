@@ -26,6 +26,30 @@ final class PlanExportTests: XCTestCase {
     }
 
     @MainActor
+    func testExcludingExpensesOmitsBudgetSheetAndStillExportsPDF() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service = PlanExportService(exportRoot: directory)
+        var noExpenses = makePayload(includeDates: true)
+        noExpenses.includeExpenses = false
+
+        let trimmed = try await service.export(.workbook, payload: noExpenses)
+        let trimmedData = try Data(contentsOf: try XCTUnwrap(trimmed.first))
+        XCTAssertNotNil(trimmedData.range(of: Data("xl/worksheets/sheet1.xml".utf8)))
+        XCTAssertNil(trimmedData.range(of: Data("xl/worksheets/sheet2.xml".utf8)))
+
+        let full = try await service.export(.workbook, payload: makePayload(includeDates: true))
+        let fullData = try Data(contentsOf: try XCTUnwrap(full.first))
+        XCTAssertNotNil(fullData.range(of: Data("xl/worksheets/sheet2.xml".utf8)))
+
+        let pdf = try await service.export(.pdf, payload: noExpenses, includeMap: false)
+        let pdfData = try Data(contentsOf: try XCTUnwrap(pdf.first))
+        XCTAssertEqual(String(data: pdfData.prefix(4), encoding: .ascii), "%PDF")
+        XCTAssertGreaterThan(pdfData.count, 10_000)
+    }
+
+    @MainActor
     func testCreatesReadableMultipagePDFAndImportableCalendar() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
