@@ -505,6 +505,82 @@ final class TourismPlanningTests: XCTestCase {
         }
     }
 
+    func testReadinessChecklistReflectsFactsAndSkipState() throws {
+        let suiteName = "AnyTravel.TourismPlanningTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AnyTravel-Readiness-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: fileURL) }
+        let model = PlannerViewModel(
+            preferencesStore: PlannerPreferencesStore(defaults: defaults),
+            tripStore: TripStore(fileURL: fileURL)
+        )
+        func items() -> [String: TripReadinessItem] {
+            Dictionary(uniqueKeysWithValues: model.readinessItems.map { ($0.id, $0) })
+        }
+        model.phase = .ready
+        model.draft.destination = "苏州"
+        model.draft.logistics.startDate = nil
+        model.draft.logistics.endDate = nil
+        var hill = place("虎丘", latitude: 31.338, longitude: 120.577, interest: .gardens)
+        model.itineraryDays = [ItineraryDay(index: 0, stops: [hill])]
+
+        XCTAssertEqual(items()["dates"]?.state, .actionable)
+        XCTAssertEqual(items()["outbound"]?.state, .actionable)
+        XCTAssertEqual(items()["stay"]?.state, .actionable)
+        XCTAssertEqual(items()["tickets"]?.state, .actionable)
+
+        model.draft.logistics.startDate = Date(timeIntervalSince1970: 1_800_000_000)
+        model.draft.logistics.endDate = Date(timeIntervalSince1970: 1_800_172_800)
+        XCTAssertEqual(items()["dates"]?.state, .ready)
+
+        model.draft.logistics.skipAccommodation = true
+        XCTAssertEqual(items()["stay"]?.state, .skipped)
+        model.draft.logistics.skipAccommodation = false
+        let hotel = AccommodationOption(
+            name: "苏州河畔旅居", address: "苏州市姑苏区",
+            coordinate: Coordinate(latitude: 31.32, longitude: 120.62),
+            attractionDistanceMeters: 500
+        )
+        model.accommodations = [hotel]
+        model.selectedAccommodationID = hotel.id
+        XCTAssertEqual(items()["stay"]?.state, .actionable)
+        model.bookingConfirmations = [
+            BookingConfirmation(kind: .accommodation, itemID: hotel.id, title: hotel.name)
+        ]
+        XCTAssertEqual(items()["stay"]?.state, .ready)
+        model.bookingConfirmations = []
+        model.toggleChecklistSkip("stay")
+        XCTAssertEqual(items()["stay"]?.state, .skipped)
+        model.toggleChecklistSkip("stay")
+        XCTAssertEqual(items()["stay"]?.state, .actionable)
+
+        let train = TransportOption(
+            mode: .train, title: "G7008 · 上海→苏州",
+            originName: "上海站", destinationName: "苏州站", direction: .outbound
+        )
+        model.transportOptions = [train]
+        model.selectedTransportID = train.id
+        XCTAssertEqual(items()["outbound"]?.state, .actionable)
+        model.bookingConfirmations = [
+            BookingConfirmation(kind: .transport, itemID: train.id, title: train.title)
+        ]
+        XCTAssertEqual(items()["outbound"]?.state, .ready)
+        XCTAssertEqual(items()["return"]?.state, .actionable)
+
+        model.toggleChecklistSkip("tickets")
+        XCTAssertEqual(items()["tickets"]?.state, .skipped)
+        model.toggleChecklistSkip("tickets")
+        hill.ticketQuote = ProviderQuote(
+            provider: .qunar, amountCNY: 80, unit: .perPerson, kind: .live, note: "测试票价"
+        )
+        model.itineraryDays = [ItineraryDay(index: 0, stops: [hill])]
+        XCTAssertEqual(items()["tickets"]?.state, .ready)
+        XCTAssertNotNil(items()["budget"])
+        XCTAssertEqual(model.readinessPendingCount, items().values.filter { $0.state == .actionable }.count)
+    }
+
     private func place(
         _ name: String,
         latitude: Double,

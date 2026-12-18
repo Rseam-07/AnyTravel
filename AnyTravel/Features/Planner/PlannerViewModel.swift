@@ -2509,6 +2509,149 @@ final class PlannerViewModel {
         }
     }
 
+    var readinessItems: [TripReadinessItem] {
+        let skipped = draft.logistics.checklistSkips ?? []
+        var items: [TripReadinessItem] = []
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日"
+
+        if let start = draft.logistics.startDate {
+            let end = draft.logistics.endDate
+            let range = end.map { "\(formatter.string(from: start))–\(formatter.string(from: $0))" }
+                ?? formatter.string(from: start)
+            items.append(TripReadinessItem(
+                id: "dates", title: "出发日期", detail: "已定 \(range)，报价与日历按这些日期查询。",
+                state: .ready
+            ))
+        } else {
+            items.append(TripReadinessItem(
+                id: "dates", title: "出发日期",
+                detail: "还没定出发和返程日期，实时价与日历导出需要日期。",
+                state: .actionable
+            ))
+        }
+
+        func transportItem(
+            id: String, title: String, option: TransportOption?, skippedByUser: Bool
+        ) -> TripReadinessItem {
+            if draft.logistics.skipTransport {
+                return TripReadinessItem(id: id, title: title, detail: "此行已标记不安排大交通。", state: .skipped)
+            }
+            if skippedByUser {
+                return TripReadinessItem(id: id, title: title, detail: "已标记为暂不需要。", state: .skipped, canSkip: true)
+            }
+            guard let option else {
+                return TripReadinessItem(
+                    id: id, title: title, detail: "还没有选定\(title)。",
+                    state: .actionable, canSkip: true
+                )
+            }
+            let confirmed = bookingConfirmation(kind: .transport, itemID: option.id) != nil
+            return TripReadinessItem(
+                id: id, title: title,
+                detail: confirmed
+                    ? "已确认预订：\(option.title)"
+                    : "已选择：\(option.title)，还未标记为已确认预订。",
+                state: confirmed ? .ready : .actionable, canSkip: true
+            )
+        }
+        items.append(transportItem(
+            id: "outbound", title: "去程交通", option: selectedTransport,
+            skippedByUser: skipped.contains("outbound")
+        ))
+        items.append(transportItem(
+            id: "return", title: "返程交通", option: selectedReturnTransport,
+            skippedByUser: skipped.contains("return")
+        ))
+
+        if draft.logistics.skipAccommodation {
+            items.append(TripReadinessItem(
+                id: "stay", title: "住处", detail: "此行已标记不安排住宿。", state: .skipped
+            ))
+        } else if skipped.contains("stay") {
+            items.append(TripReadinessItem(
+                id: "stay", title: "住处", detail: "已标记为暂不需要。", state: .skipped, canSkip: true
+            ))
+        } else if let hotel = selectedAccommodation {
+            let confirmed = bookingConfirmation(kind: .accommodation, itemID: hotel.id) != nil
+            items.append(TripReadinessItem(
+                id: "stay", title: "住处",
+                detail: confirmed
+                    ? "已确认预订：\(hotel.name)"
+                    : "已选择：\(hotel.name)，还未标记为已确认预订。",
+                state: confirmed ? .ready : .actionable, canSkip: true
+            ))
+        } else {
+            items.append(TripReadinessItem(
+                id: "stay", title: "住处", detail: "还没有选定住处。",
+                state: .actionable, canSkip: true
+            ))
+        }
+
+        let stops = itineraryDays.flatMap(\.stops)
+        if stops.isEmpty {
+            items.append(TripReadinessItem(
+                id: "tickets", title: "门票与预约", detail: "行程里还没有景点。",
+                state: .actionable, canSkip: true
+            ))
+        } else if skipped.contains("tickets") {
+            items.append(TripReadinessItem(
+                id: "tickets", title: "门票与预约", detail: "已标记为暂不需要。", state: .skipped, canSkip: true
+            ))
+        } else {
+            let policy = TourismPlanningPolicy()
+            let quoted = stops.filter { $0.ticketQuote?.amountCNY != nil }.count
+            let reservations = stops.filter { policy.requiresAdvanceReservation($0) }.count
+            var details: [String] = []
+            if quoted == stops.count {
+                details.append("\(quoted)处景点已有票价或参考价")
+            } else {
+                details.append("\(stops.count - quoted)处景点票价待查")
+            }
+            if reservations > 0 {
+                details.append("其中\(reservations)处常规需提前实名预约")
+            }
+            details.append("是否购票、有余票与开放时间仍以官方渠道为准")
+            let isReady = quoted == stops.count && reservations == 0
+            items.append(TripReadinessItem(
+                id: "tickets", title: "门票与预约",
+                detail: details.joined(separator: "；") + "。",
+                state: isReady ? .ready : .actionable, canSkip: true
+            ))
+        }
+
+        if unpricedExpenseComponents.isEmpty {
+            items.append(TripReadinessItem(
+                id: "budget", title: "费用口径",
+                detail: "当前费用项都有数值口径，零元以外的金额仍以购买页为准。",
+                state: .ready
+            ))
+        } else {
+            items.append(TripReadinessItem(
+                id: "budget", title: "费用口径",
+                detail: "还有\(unpricedExpenseComponents.count)类金额待确认：\(unpricedExpenseComponents.joined(separator: "、"))。",
+                state: .actionable
+            ))
+        }
+        return items
+    }
+
+    var readinessPendingCount: Int {
+        readinessItems.filter { $0.state == .actionable }.count
+    }
+
+    func toggleChecklistSkip(_ id: String) {
+        guard readinessItems.first(where: { $0.id == id })?.canSkip == true else { return }
+        var skips = draft.logistics.checklistSkips ?? []
+        if skips.contains(id) {
+            skips.remove(id)
+        } else {
+            skips.insert(id)
+        }
+        draft.logistics.checklistSkips = skips.isEmpty ? nil : skips
+    }
+
     func relaxCurrentPlan() {
         guard phase == .ready, !itineraryDays.isEmpty else { return }
         let previousDays = itineraryDays

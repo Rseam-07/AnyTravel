@@ -10,6 +10,7 @@ struct PlannerPanel: View {
     let panelDetent: PlannerPanelDetent
     @State private var selectedTransportDirection: TransportDirection = .outbound
     @State private var bookingEditor: BookingEditor?
+    @State private var readinessPresented = false
     @State private var bookingNote = ""
     @State private var bookingAmount = ""
     @FocusState private var destinationFocused: Bool
@@ -49,6 +50,9 @@ struct PlannerPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .anyTravelGlassCard(cornerRadius: 31)
         .animation(AnyTravelMotion.settle(reduceMotion: reduceMotion), value: model.phase)
+        .sheet(isPresented: $readinessPresented) {
+            TripReadinessChecklistView(model: model)
+        }
         .alert(
             "确认已在外部平台预订",
             isPresented: Binding(
@@ -911,6 +915,30 @@ struct PlannerPanel: View {
                 }
                 .font(.caption)
             }
+            Button {
+                readinessPresented = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: model.readinessPendingCount == 0
+                          ? "checkmark.seal.fill" : "list.bullet.clipboard.fill")
+                        .foregroundStyle(model.readinessPendingCount == 0
+                                         ? AnyTravelPalette.route : AnyTravelPalette.warm)
+                    Text(model.readinessPendingCount == 0
+                         ? "出发检查 · 事项已备"
+                         : "出发检查 · 还有 \(model.readinessPendingCount) 项待办")
+                        .font(.caption.weight(.semibold))
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(minHeight: 44)
+                .padding(.horizontal, 10)
+                .background(AnyTravelPalette.softSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(AnyTravelPressStyle())
+            .accessibilityIdentifier("trip-readiness-summary")
+
             if let paceStatusMessage = model.paceStatusMessage {
                 pacingSuccessCard(paceStatusMessage)
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
@@ -2525,5 +2553,65 @@ struct TravelLoadingGlyph: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+
+private struct TripReadinessChecklistView: View {
+    @Bindable var model: PlannerViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(model.readinessItems) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Image(systemName: item.symbolName)
+                                    .foregroundStyle(color(for: item.state))
+                                Text(item.title)
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer(minLength: 4)
+                                Text(item.state.title)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(color(for: item.state))
+                            }
+                            Text(item.detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if item.canSkip {
+                                Button(item.state == .skipped ? "恢复这一项" : "暂不需要") {
+                                    model.toggleChecklistSkip(item.id)
+                                }
+                                .font(.caption.weight(.semibold))
+                                .frame(minHeight: 44)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } header: {
+                    Text("按实际日期、已选与已确认的状态计算")
+                } footer: {
+                    Text("查到报价不等于已预订；标记“暂不需要”只影响这份清单，不会删除行程内容。")
+                }
+            }
+            .navigationTitle("出发检查")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func color(for state: TripReadinessItem.State) -> Color {
+        switch state {
+        case .ready: AnyTravelPalette.route
+        case .actionable: AnyTravelPalette.warm
+        case .skipped: .secondary
+        }
     }
 }

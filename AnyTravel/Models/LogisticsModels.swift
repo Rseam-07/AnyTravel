@@ -14,6 +14,8 @@ struct TripLogistics: Codable, Equatable, Hashable, Sendable {
     var preferredLongDistanceMode: LongDistanceMode?
     var skipAccommodation = false
     var skipTransport = false
+    /// Checklist entries the user marked as not needed for this trip.
+    var checklistSkips: Set<String>? = nil
 
     /// A date picker represents a calendar day in the device zone, not an instant
     /// at the destination. Preserve its year/month/day before adding local hours.
@@ -491,6 +493,38 @@ struct TransportOption: Codable, Hashable, Identifiable, Sendable {
 enum BookingItemKind: String, Codable, Hashable, Sendable {
     case accommodation
     case transport
+}
+
+/// One line of the pre-departure checklist. A state of `.ready` means the
+/// information is present, never that a booking exists without user confirmation.
+struct TripReadinessItem: Identifiable, Hashable, Sendable {
+    enum State: String, Sendable {
+        case ready
+        case actionable
+        case skipped
+
+        var title: String {
+            switch self {
+            case .ready: "已备"
+            case .actionable: "待办"
+            case .skipped: "暂不需要"
+            }
+        }
+    }
+
+    let id: String
+    let title: String
+    let detail: String
+    let state: State
+    var canSkip = false
+
+    var symbolName: String {
+        switch state {
+        case .ready: "checkmark.circle.fill"
+        case .actionable: "exclamationmark.circle.fill"
+        case .skipped: "minus.circle"
+        }
+    }
 }
 
 struct BookingConfirmation: Codable, Hashable, Identifiable, Sendable {
