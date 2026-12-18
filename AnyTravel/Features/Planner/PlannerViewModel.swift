@@ -146,6 +146,7 @@ final class PlannerViewModel {
     @ObservationIgnored private var activeRequestID: UUID?
     @ObservationIgnored private var hotelDetailTask: Task<Void, Never>?
     @ObservationIgnored private var hotelDetailRequestID = UUID()
+    @ObservationIgnored private var assistantHistory: [TravelAssistantTurn] = []
     var assistantReply: String?
     var assistantFeedbackTrigger = 0
     var isLogisticsLoading = false
@@ -1565,6 +1566,7 @@ final class PlannerViewModel {
                     settings: assistantSettings
                 )
                 guard canApplyReply(requestID, baseline: baseline, text: requestText, field: \.travelRequestText) else { return }
+                rememberAssistantTurn(requestText, interpretation.reply)
                 assistantReply = interpretation.reply
                 assistantFeedbackTrigger += 1
                 clearSubmittedText(requestText, field: \.travelRequestText)
@@ -2050,6 +2052,7 @@ final class PlannerViewModel {
                     settings: assistantSettings
                 )
                 guard canApplyReply(requestID, baseline: baseline, text: requestText, field: \.adjustmentText) else { return }
+                rememberAssistantTurn(requestText, interpretation.reply)
                 assistantReply = interpretation.reply
                 assistantFeedbackTrigger += 1
                 clearSubmittedText(requestText, field: \.adjustmentText)
@@ -2490,8 +2493,20 @@ final class PlannerViewModel {
             endDate: draft.logistics.endDate.map { Self.assistantDayFormatter.string(from: $0) },
             longDistanceMode: draft.logistics.preferredLongDistanceMode?.rawValue,
             accommodationMaxNightlyPrice: accommodationMaxNightlyPrice,
-            accommodationSort: accommodationSort.rawValue
+            accommodationSort: accommodationSort.rawValue,
+            history: assistantHistory
         )
+    }
+
+    private func rememberAssistantTurn(_ userInput: String, _ reply: String) {
+        let input = userInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let answer = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty, !answer.isEmpty else { return }
+        assistantHistory.append(TravelAssistantTurn(role: "user", content: String(input.prefix(500))))
+        assistantHistory.append(TravelAssistantTurn(role: "assistant", content: String(answer.prefix(500))))
+        if assistantHistory.count > 6 {
+            assistantHistory = Array(assistantHistory.suffix(6))
+        }
     }
 
     func relaxCurrentPlan() {
@@ -2660,6 +2675,7 @@ final class PlannerViewModel {
         revealTask?.cancel()
         activeSavedTripID = trip.id
         clearHotelDetail()
+        assistantHistory = []
         draft = trip.draft
         itineraryDays = PricingBackendClient.clearingTicketQuotes(in: trip.days)
         routesByDay = [:]
@@ -3945,6 +3961,7 @@ final class PlannerViewModel {
     func reset() {
         planningRequestID = UUID()
         clearHotelDetail()
+        assistantHistory = []
         requestedPlaceNames = []
         plannedAttractionPlaces = []
         attractionCandidates = []

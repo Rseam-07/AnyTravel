@@ -108,6 +108,35 @@ final class TravelAssistantClientTests: XCTestCase {
         XCTAssertEqual(model.adjustmentText, "再轻松一点")
     }
 
+    func testFollowUpRequestCarriesRecentConversationHistory() async throws {
+        let recorder = AssistantRequestRecorder()
+        AssistantURLProtocol.requestHandler = { request in
+            recorder.record(try AssistantURLProtocol.bodyData(from: request))
+            let body = Data(#"{"reply":"已记下","actions":[{"type":"set_accommodation_max_price","value":"500"}]}"#.utf8)
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
+        }
+        let (model, _) = try makePlannerModel()
+        model.adjustmentText = "酒店每晚不超过500元"
+        await model.applyAdjustment()
+        model.adjustmentText = "再便宜一点，酒店每晚不超过400元"
+        await model.applyAdjustment()
+
+        let bodies = recorder.snapshot()
+        XCTAssertEqual(bodies.count, 2)
+        func history(_ body: String) throws -> [[String: Any]] {
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+            let context = try XCTUnwrap(json["context"] as? [String: Any])
+            return context["history"] as? [[String: Any]] ?? []
+        }
+        XCTAssertTrue(try history(bodies[0]).isEmpty)
+        let followUp = try history(bodies[1])
+        XCTAssertEqual(followUp.count, 2)
+        XCTAssertEqual(followUp[0]["role"] as? String, "user")
+        XCTAssertEqual(followUp[0]["content"] as? String, "酒店每晚不超过500元")
+        XCTAssertEqual(followUp[1]["role"] as? String, "assistant")
+        XCTAssertEqual(followUp[1]["content"] as? String, "已记下")
+    }
+
     private nonisolated static func delayedRoomCapReply(
         _ request: URLRequest
     ) throws -> (HTTPURLResponse, Data) {
@@ -321,4 +350,41 @@ private final class AssistantURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
+}
+
+
+private final class AssistantRequestRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bodies: [String] = []
+
+    func record(_ data: Data) {
+        lock.lock()
+        bodies.append(String(decoding: data, as: UTF8.self))
+        lock.unlock()
+    }
+
+    func snapshot() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return bodies
+    }
+}
+
+private extension AssistantURLProtocol {
+    nonisolated static func bodyData(from request: URLRequest) throws -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else {
+            throw XCTSkip("URLSession request did not expose its encoded body")
+        }
+        stream.open()
+        defer { stream.close() }
+        var result = Data()
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            result.append(contentsOf: buffer.prefix(count))
+        }
+        return result
+    }
 }

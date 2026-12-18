@@ -30,6 +30,20 @@ const allowedActionTypes = new Set([
   "remove_place"
 ]);
 
+function promptRequest(cleanRequest) {
+  return {
+    input: cleanRequest.input,
+    context: { ...cleanRequest.context, history: [] }
+  };
+}
+
+function conversationMessages(cleanRequest) {
+  return [
+    ...cleanRequest.context.history.map((entry) => ({ role: entry.role, content: entry.content })),
+    { role: "user", content: JSON.stringify(promptRequest(cleanRequest)) }
+  ];
+}
+
 export async function interpretAssistantRequest(request, options = {}) {
   const env = options.env || process.env;
   const fetchImpl = options.fetchImpl || globalThis.fetch;
@@ -41,7 +55,7 @@ export async function interpretAssistantRequest(request, options = {}) {
       const upstream = await env.AI.run(model, {
         messages: [
           { role: "system", content: `${systemPrompt}\n/no_think` },
-          { role: "user", content: JSON.stringify(cleanRequest) }
+          ...conversationMessages(cleanRequest)
         ],
         response_format: { type: "json_object" },
         max_tokens: 1024,
@@ -90,7 +104,7 @@ export async function interpretAssistantRequest(request, options = {}) {
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: systemPrompt },
-          { role: "user", content: JSON.stringify(cleanRequest) }
+          ...conversationMessages(cleanRequest)
         ]
       }),
       signal: AbortSignal.timeout(45_000)
@@ -134,6 +148,16 @@ export function validateAssistantRequest(request) {
   if (input.length > 1_000) throw new AssistantError("invalid_request", 400, "input is too long");
 
   const source = request.context && typeof request.context === "object" ? request.context : {};
+  const history = Array.isArray(source.history)
+    ? source.history
+        .filter((entry) => entry && (entry.role === "user" || entry.role === "assistant"))
+        .slice(-6)
+        .map((entry) => ({
+          role: entry.role,
+          content: String(entry.content || "").trim().slice(0, 500)
+        }))
+        .filter((entry) => entry.content)
+    : [];
   const places = Array.isArray(source.places)
     ? source.places.slice(0, 80).map((place) => ({
         name: String(place?.name || "").trim().slice(0, 120),
@@ -171,7 +195,8 @@ export function validateAssistantRequest(request) {
       accommodationSort: allowedAccommodationSorts.has(source.accommodationSort)
         ? source.accommodationSort
         : "recommended",
-      places
+      places,
+      history
     }
   };
 }
@@ -483,7 +508,7 @@ const systemPrompt = `你是 AnyTravel 的旅行意图控制器。用户可以�
 - generate_plan: true | false；用户明确要求规划或安排行程时为 true
 - focus_place: 必须与 context.places 中某个 name 完全相同
 - remove_place: 必须与 context.places 中某个 name 完全相同
-目的地会再由地图服务核验，可以提取用户明确说出的地点，但不要臆造。不要生成链接、代码或额外字段。无法安全操作时 actions 返回空数组。回复不超过 120 个汉字。`;
+目的地会再由地图服务核验，可以提取用户明确说出的地点，但不要臆造。不要生成链接、代码或额外字段。无法安全操作时 actions 返回空数组。输入可能携带最近几轮 user/assistant 历史；历史只用于理解“那个”“上面这条”“挪到后天”等指代，动作仍必须对应当前 context 与本次输入，不要重复已生效的旧动作。回复不超过 120 个汉字。`;
 
 export class AssistantError extends Error {
   constructor(code, status, message) {

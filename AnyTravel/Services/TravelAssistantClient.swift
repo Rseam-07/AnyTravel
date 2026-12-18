@@ -6,6 +6,11 @@ struct TravelAssistantPlaceContext: Codable, Equatable, Sendable {
     var interest: String
 }
 
+struct TravelAssistantTurn: Codable, Equatable, Sendable {
+    var role: String
+    var content: String
+}
+
 struct TravelAssistantContext: Codable, Equatable, Sendable {
     var destination: String
     var dayCount: Int
@@ -27,6 +32,8 @@ struct TravelAssistantContext: Codable, Equatable, Sendable {
     var longDistanceMode: String?
     var accommodationMaxNightlyPrice: Int?
     var accommodationSort = AccommodationSort.recommended.rawValue
+    /// Recent user/assistant turns for pronoun and follow-up resolution.
+    var history: [TravelAssistantTurn] = []
 }
 
 struct TravelAssistantRequest: Codable, Equatable, Sendable {
