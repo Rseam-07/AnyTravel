@@ -581,6 +581,81 @@ final class TourismPlanningTests: XCTestCase {
         XCTAssertEqual(model.readinessPendingCount, items().values.filter { $0.state == .actionable }.count)
     }
 
+    func testBudgetSavingSuggestionsRespectLocksAndApplyWithUndo() throws {
+        let suiteName = "AnyTravel.TourismPlanningTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AnyTravel-BudgetSaving-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: fileURL) }
+        let model = PlannerViewModel(
+            preferencesStore: PlannerPreferencesStore(defaults: defaults),
+            tripStore: TripStore(fileURL: fileURL)
+        )
+        model.phase = .ready
+        model.draft.destination = "苏州"
+        model.draft.logistics.travelers = 1
+        model.draft.logistics.startDate = Calendar.current.startOfDay(for: .now)
+        model.draft.logistics.endDate = Calendar.current.date(byAdding: .day, value: 2, to: model.draft.logistics.startDate!)
+        let coordinate = Coordinate(latitude: 31.32, longitude: 120.62)
+        func hotel(_ name: String, _ price: Int) -> AccommodationOption {
+            AccommodationOption(
+                name: name, address: "苏州市姑苏区", coordinate: coordinate,
+                attractionDistanceMeters: 500,
+                quotes: [ProviderQuote(
+                    provider: .rollingGo, amountCNY: price, unit: .perNight,
+                    kind: .live, note: "测试每晚价"
+                )]
+            )
+        }
+        let expensive = hotel("贵住处", 400)
+        let cheap = hotel("便宜住处", 250)
+        model.accommodations = [expensive, cheap]
+        model.selectedAccommodationID = expensive.id
+
+        func train(_ title: String, _ price: Int) -> TransportOption {
+            TransportOption(
+                mode: .train, title: title, originName: "上海站", destinationName: "苏州站",
+                direction: .outbound,
+                quotes: [ProviderQuote(
+                    provider: .railway12306, amountCNY: price, unit: .perPerson,
+                    kind: .live, note: "测试票价"
+                )]
+            )
+        }
+        let expensiveTrain = train("G1 · 上海→苏州", 200)
+        let cheapTrain = train("G2 · 上海→苏州", 120)
+        model.transportOptions = [expensiveTrain, cheapTrain]
+        model.selectedTransportID = expensiveTrain.id
+
+        let suggestions = model.budgetSavingSuggestions
+        let stay = try XCTUnwrap(suggestions.first { $0.kind == .accommodation })
+        XCTAssertEqual(stay.savingCNY, 300)
+        let outbound = try XCTUnwrap(suggestions.first { $0.kind == .outboundTransport })
+        XCTAssertEqual(outbound.savingCNY, 80)
+        XCTAssertNil(suggestions.first { $0.kind == .returnTransport })
+
+        model.applyBudgetSavingSuggestion(stay)
+        XCTAssertEqual(model.selectedAccommodationID, cheap.id)
+        XCTAssertTrue(model.canUndoReconfiguration)
+        model.undoReconfiguration()
+        XCTAssertEqual(model.selectedAccommodationID, expensive.id)
+
+        model.planLocks.accommodationID = expensive.id
+        XCTAssertNil(model.budgetSavingSuggestions.first { $0.kind == .accommodation })
+        model.planLocks.accommodationID = nil
+        model.bookingConfirmations = [
+            BookingConfirmation(kind: .accommodation, itemID: expensive.id, title: expensive.name)
+        ]
+        XCTAssertNil(model.budgetSavingSuggestions.first { $0.kind == .accommodation })
+        model.bookingConfirmations = []
+        model.planLocks.outboundTransportID = expensiveTrain.id
+        XCTAssertNil(model.budgetSavingSuggestions.first { $0.kind == .outboundTransport })
+        model.planLocks.outboundTransportID = nil
+        model.applyBudgetSavingSuggestion(outbound)
+        XCTAssertEqual(model.selectedTransportID, cheapTrain.id)
+    }
+
     private func place(
         _ name: String,
         latitude: Double,

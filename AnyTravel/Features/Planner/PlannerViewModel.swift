@@ -2659,6 +2659,117 @@ final class PlannerViewModel {
         draft.logistics.checklistSkips = skips.isEmpty ? nil : skips
     }
 
+    private static func usableQuote(in quotes: [ProviderQuote]) -> ProviderQuote? {
+        quotes.filter { $0.amountCNY != nil && $0.kind != .demo }
+            .min { ($0.amountCNY ?? .max) < ($1.amountCNY ?? .max) }
+    }
+
+    private func stayTotal(_ option: AccommodationOption) -> Int? {
+        guard let quote = Self.usableQuote(in: option.quotes) else { return nil }
+        if let total = quote.totalAmountCNY { return total }
+        guard let amount = quote.amountCNY else { return nil }
+        switch quote.unit {
+        case .total: return amount
+        case .perPerson: return amount * max(draft.logistics.effectiveTotalTravelers, 1)
+        case .perNight:
+            return amount * max(draft.logistics.nights, 1) * max(draft.logistics.effectiveRooms, 1)
+        }
+    }
+
+    private func transportTotal(_ option: TransportOption) -> Int? {
+        guard let quote = Self.usableQuote(in: option.quotes) else { return nil }
+        if let total = quote.totalAmountCNY { return total }
+        guard let amount = quote.amountCNY else { return nil }
+        return quote.unit == .perPerson ? amount * max(draft.logistics.effectiveTotalTravelers, 1) : amount
+    }
+
+    private func cheapestAccommodation(
+        than currentTotal: Int, excluding currentID: AccommodationOption.ID
+    ) -> (option: AccommodationOption, total: Int)? {
+        filteredAccommodations
+            .filter { $0.id != currentID }
+            .compactMap { option in stayTotal(option).map { (option, $0) } }
+            .filter { $0.1 < currentTotal }
+            .min { $0.1 < $1.1 }
+    }
+
+    private func cheapestTransport(
+        than currentTotal: Int, excluding currentID: TransportOption.ID, in options: [TransportOption]
+    ) -> (option: TransportOption, total: Int)? {
+        options
+            .filter { $0.id != currentID }
+            .compactMap { option in transportTotal(option).map { (option, $0) } }
+            .filter { $0.1 < currentTotal }
+            .min { $0.1 < $1.1 }
+    }
+
+    /// Cheaper alternatives for the current plan. Locked or user-confirmed
+    /// choices are never suggested for replacement.
+    var budgetSavingSuggestions: [BudgetSavingSuggestion] {
+        guard phase == .ready else { return [] }
+        var suggestions: [BudgetSavingSuggestion] = []
+        if draft.logistics.nights > 0, !draft.logistics.skipAccommodation,
+           let current = selectedAccommodation, planLocks.accommodationID == nil,
+           bookingConfirmation(kind: .accommodation, itemID: current.id) == nil,
+           let currentTotal = stayTotal(current),
+           let cheaper = cheapestAccommodation(than: currentTotal, excluding: current.id) {
+            suggestions.append(BudgetSavingSuggestion(
+                kind: .accommodation, title: "换更省的住处",
+                detail: "改选“\(cheaper.option.name)”，住宿可省约 ¥\(currentTotal - cheaper.total)",
+                savingCNY: currentTotal - cheaper.total
+            ))
+        }
+        func transportSuggestion(_ direction: TransportDirection) {
+            let options = direction == .returnTrip ? returnTransportOptions : transportOptions
+            let selectedID = direction == .returnTrip ? selectedReturnTransportID : selectedTransportID
+            guard let selected = options.first(where: { $0.id == selectedID }),
+                  let currentTotal = transportTotal(selected) else { return }
+            if direction == .returnTrip {
+                if planLocks.returnTransportID != nil { return }
+            } else if planLocks.outboundTransportID != nil {
+                return
+            }
+            guard bookingConfirmation(kind: .transport, itemID: selected.id) == nil,
+                  let cheaper = cheapestTransport(than: currentTotal, excluding: selected.id, in: options)
+            else { return }
+            let label = direction == .returnTrip ? "返程" : "去程"
+            suggestions.append(BudgetSavingSuggestion(
+                kind: direction == .returnTrip ? .returnTransport : .outboundTransport,
+                title: "换更省的\(label)交通",
+                detail: "改选“\(cheaper.option.title)”，\(label)可省约 ¥\(currentTotal - cheaper.total)",
+                savingCNY: currentTotal - cheaper.total
+            ))
+        }
+        transportSuggestion(.outbound)
+        transportSuggestion(.returnTrip)
+        return suggestions.sorted { $0.savingCNY > $1.savingCNY }
+    }
+
+    func applyBudgetSavingSuggestion(_ suggestion: BudgetSavingSuggestion) {
+        let snapshot = currentReconfigurationSnapshot()
+        let previousDraft = draft
+        switch suggestion.kind {
+        case .accommodation:
+            guard let current = selectedAccommodation, let currentTotal = stayTotal(current),
+                  let cheaper = cheapestAccommodation(than: currentTotal, excluding: current.id) else { return }
+            selectAccommodation(cheaper.option)
+        case .outboundTransport:
+            guard let current = transportOptions.first(where: { $0.id == selectedTransportID }),
+                  let currentTotal = transportTotal(current),
+                  let cheaper = cheapestTransport(than: currentTotal, excluding: current.id, in: transportOptions)
+            else { return }
+            selectTransport(cheaper.option)
+        case .returnTransport:
+            guard let current = returnTransportOptions.first(where: { $0.id == selectedReturnTransportID }),
+                  let currentTotal = transportTotal(current),
+                  let cheaper = cheapestTransport(than: currentTotal, excluding: current.id, in: returnTransportOptions)
+            else { return }
+            selectTransport(cheaper.option)
+        }
+        rememberReconfiguration(snapshot, previousDraft: previousDraft, fallbackSummary: suggestion.detail)
+        noticeMessage = "已按更省方案改选：\(suggestion.detail)；可撤回调整恢复原选择。"
+    }
+
     private func weatherKey(for dayIndex: Int) -> String? {
         guard let date = plannedDate(for: dayIndex) else { return nil }
         let formatter = DateFormatter()

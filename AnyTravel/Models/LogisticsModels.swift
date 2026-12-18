@@ -495,6 +495,22 @@ enum BookingItemKind: String, Codable, Hashable, Sendable {
     case transport
 }
 
+/// A concrete cheaper alternative the user can apply from the budget page.
+struct BudgetSavingSuggestion: Identifiable, Hashable, Sendable {
+    enum Kind: String, Sendable {
+        case accommodation
+        case outboundTransport
+        case returnTransport
+    }
+
+    let kind: Kind
+    let title: String
+    let detail: String
+    let savingCNY: Int
+
+    var id: String { kind.rawValue }
+}
+
 /// One line of the pre-departure checklist. A state of `.ready` means the
 /// information is present, never that a booking exists without user confirmation.
 struct TripReadinessItem: Identifiable, Hashable, Sendable {

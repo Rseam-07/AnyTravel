@@ -1623,6 +1623,42 @@ struct PlannerPanel: View {
                     .padding(10)
                     .background(AnyTravelPalette.warm.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
+                if !model.budgetSavingSuggestions.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("可比较的更省选择").font(.caption.weight(.bold))
+                        ForEach(model.budgetSavingSuggestions) { suggestion in
+                            Button {
+                                model.applyBudgetSavingSuggestion(suggestion)
+                            } label: {
+                                HStack(alignment: .top, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(suggestion.title).font(.caption.weight(.semibold))
+                                        Text(suggestion.detail)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    Spacer(minLength: 4)
+                                    Text("省 ¥\(suggestion.savingCNY)")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(AnyTravelPalette.routeDark)
+                                }
+                                .frame(minHeight: 44)
+                                .padding(10)
+                                .background(
+                                    AnyTravelPalette.route.opacity(0.06),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                            }
+                            .buttonStyle(AnyTravelPressStyle())
+                            .accessibilityIdentifier("budget-saving-\(suggestion.kind.rawValue)")
+                        }
+                        Text("锁定或已确认预订的选择不会出现在这里。")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Text("房间数暂按每间2名成人估算；儿童、单人入住、加床、税费、早餐、押金与取消条件以最终订单页为准。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
