@@ -228,6 +228,87 @@ final class TripStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testSavingChangedTripKeepsPreviousVersionAndRestoresIt() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let fileURL = directory.appendingPathComponent("trips.json")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        func trip(title: String, stop name: String) -> SavedTrip {
+            SavedTrip(
+                title: title,
+                createdAt: Date(timeIntervalSince1970: 2_000_000_000),
+                draft: TripDraft(destination: "苏州"),
+                destinationCenter: Coordinate(latitude: 31.2989, longitude: 120.5853),
+                days: [ItineraryDay(index: 0, stops: [
+                    TravelPlace(name: name, address: "苏州市姑苏区",
+                                coordinate: Coordinate(latitude: 31.32, longitude: 120.62),
+                                interest: .gardens)
+                ])]
+            )
+        }
+
+        let first = trip(title: "苏州 · 旧版本", stop: "拙政园")
+        let second = SavedTrip(
+            id: first.id, title: "苏州 · 新版本", createdAt: first.createdAt,
+            draft: first.draft, destinationCenter: first.destinationCenter,
+            days: [ItineraryDay(index: 0, stops: [
+                TravelPlace(name: "虎丘", address: "苏州市姑苏区",
+                            coordinate: Coordinate(latitude: 31.34, longitude: 120.57),
+                            interest: .gardens)
+            ])]
+        )
+        let store = TripStore(fileURL: fileURL)
+        try store.save(first)
+        try store.save(first)
+        XCTAssertNil(store.trips.first?.versions)
+
+        try store.save(second)
+        let versions = try XCTUnwrap(store.trips.first?.versions)
+        XCTAssertEqual(versions.count, 1)
+        XCTAssertEqual(versions.first?.title, "苏州 · 旧版本")
+        XCTAssertEqual(versions.first?.days.first?.stops.first?.name, "拙政园")
+
+        let restored = try XCTUnwrap(store.restore(try XCTUnwrap(versions.first), for: first.id))
+        XCTAssertEqual(restored.title, "苏州 · 旧版本")
+        XCTAssertEqual(restored.days.first?.stops.first?.name, "拙政园")
+        XCTAssertEqual(restored.versions?.count, 2)
+        XCTAssertEqual(restored.versions?.first?.title, "苏州 · 新版本")
+
+        let reloaded = try XCTUnwrap(TripStore(fileURL: fileURL).trips.first)
+        XCTAssertEqual(reloaded.title, "苏州 · 旧版本")
+        XCTAssertEqual(reloaded.versions?.count, 2)
+    }
+
+    @MainActor
+    func testVersionHistoryKeepsOnlyTheNewestFive() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let fileURL = directory.appendingPathComponent("trips.json")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let base = SavedTrip(
+            title: "苏州 · 版本 0",
+            createdAt: Date(timeIntervalSince1970: 2_000_000_000),
+            draft: TripDraft(destination: "苏州"),
+            destinationCenter: Coordinate(latitude: 31.2989, longitude: 120.5853),
+            days: []
+        )
+        let store = TripStore(fileURL: fileURL)
+        try store.save(base)
+        for index in 1...8 {
+            var next = base
+            next.title = "苏州 · 版本 \(index)"
+            try store.save(next)
+        }
+        let versions = try XCTUnwrap(store.trips.first?.versions)
+        XCTAssertEqual(versions.count, TripStore.versionLimit)
+        XCTAssertEqual(versions.first?.title, "苏州 · 版本 7")
+        XCTAssertEqual(versions.last?.title, "苏州 · 版本 3")
+        XCTAssertEqual(store.trips.first?.title, "苏州 · 版本 8")
+    }
+
+    @MainActor
     func testFailedWriteDoesNotLeaveAPhantomSavedTrip() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

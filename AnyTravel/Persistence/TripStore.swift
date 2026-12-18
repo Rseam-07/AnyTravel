@@ -18,10 +18,22 @@ final class TripStore {
         load()
     }
 
+    /// Number of previous contents retained per saved trip. The plan asks for
+    /// at least three rollback points; five keeps short editing sessions useful.
+    static let versionLimit = 5
+
     func save(_ trip: SavedTrip) throws {
         let previousTrips = trips
         if let index = trips.firstIndex(where: { $0.id == trip.id }) {
-            trips[index] = trip
+            let previous = trips[index]
+            var updated = trip
+            updated.versions = previous.versions
+            if !Self.hasSameContent(previous, trip) {
+                var versions = previous.versions ?? []
+                versions.insert(SavedTripVersion(trip: previous), at: 0)
+                updated.versions = Array(versions.prefix(Self.versionLimit))
+            }
+            trips[index] = updated
         } else {
             trips.insert(trip, at: 0)
         }
@@ -32,6 +44,29 @@ final class TripStore {
             trips = previousTrips
             throw error
         }
+    }
+
+    /// Replace a saved trip with an earlier version. The content being replaced
+    /// is itself recorded as a version first, so a restore can be undone.
+    @discardableResult
+    func restore(_ version: SavedTripVersion, for tripID: UUID) throws -> SavedTrip? {
+        guard let current = trips.first(where: { $0.id == tripID }) else { return nil }
+        var restored = current
+        restored.title = version.title
+        restored.draft = version.draft
+        restored.destinationCenter = version.destinationCenter
+        restored.days = version.days
+        restored.logisticsSnapshot = version.logisticsSnapshot
+        try save(restored)
+        return trips.first { $0.id == tripID }
+    }
+
+    private static func hasSameContent(_ lhs: SavedTrip, _ rhs: SavedTrip) -> Bool {
+        lhs.title == rhs.title
+            && lhs.draft == rhs.draft
+            && lhs.destinationCenter == rhs.destinationCenter
+            && lhs.days == rhs.days
+            && lhs.logisticsSnapshot == rhs.logisticsSnapshot
     }
 
     func delete(_ trip: SavedTrip) throws {

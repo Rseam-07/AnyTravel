@@ -270,6 +270,28 @@ struct PlanLockState: Codable, Hashable, Sendable {
     }
 }
 
+struct SavedTripVersion: Codable, Hashable, Identifiable, Sendable {
+    let id: UUID
+    let savedAt: Date
+    let title: String
+    let draft: TripDraft
+    let destinationCenter: Coordinate
+    let days: [ItineraryDay]
+    let logisticsSnapshot: LogisticsSnapshot?
+
+    init(id: UUID = UUID(), savedAt: Date = .now, trip: SavedTrip) {
+        self.id = id
+        self.savedAt = savedAt
+        self.title = trip.title
+        self.draft = trip.draft
+        self.destinationCenter = trip.destinationCenter
+        self.days = trip.days
+        self.logisticsSnapshot = trip.logisticsSnapshot
+    }
+
+    var stopCount: Int { days.reduce(0) { $0 + $1.stops.count } }
+}
+
 struct SavedTrip: Codable, Hashable, Identifiable, Sendable {
     let id: UUID
     var title: String
@@ -278,6 +300,8 @@ struct SavedTrip: Codable, Hashable, Identifiable, Sendable {
     var destinationCenter: Coordinate
     var days: [ItineraryDay]
     var logisticsSnapshot: LogisticsSnapshot?
+    /// Previous saved contents, newest first. Optional so older files decode.
+    var versions: [SavedTripVersion]?
 
     init(
         id: UUID = UUID(),
@@ -286,7 +310,8 @@ struct SavedTrip: Codable, Hashable, Identifiable, Sendable {
         draft: TripDraft,
         destinationCenter: Coordinate,
         days: [ItineraryDay],
-        logisticsSnapshot: LogisticsSnapshot? = nil
+        logisticsSnapshot: LogisticsSnapshot? = nil,
+        versions: [SavedTripVersion]? = nil
     ) {
         self.id = id
         self.title = title
@@ -295,6 +320,7 @@ struct SavedTrip: Codable, Hashable, Identifiable, Sendable {
         self.destinationCenter = destinationCenter
         self.days = days
         self.logisticsSnapshot = logisticsSnapshot
+        self.versions = versions
     }
 }
 

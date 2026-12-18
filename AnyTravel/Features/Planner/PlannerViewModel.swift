@@ -2755,6 +2755,16 @@ final class PlannerViewModel {
         return coordinates.map(Coordinate.init)
     }
 
+    func restoreSavedTripVersion(_ version: SavedTripVersion, of trip: SavedTrip) {
+        do {
+            guard let restored = try tripStore.restore(version, for: trip.id) else { return }
+            if activeSavedTripID == restored.id { loadSavedTrip(restored) }
+            noticeMessage = "已恢复 \(version.savedAt.formatted(date: .abbreviated, time: .shortened)) 的版本；恢复前的内容也已保留为可回退版本。"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func deleteSavedTrip(_ trip: SavedTrip) {
         do {
             try tripStore.delete(trip)

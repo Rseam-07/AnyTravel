@@ -4,6 +4,7 @@ struct SavedTripsView: View {
     @Bindable var model: PlannerViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var pendingDeletion: SavedTrip?
+    @State private var versionHistoryTrip: SavedTrip?
 
     var body: some View {
         NavigationStack {
@@ -38,6 +39,12 @@ struct SavedTripsView: View {
                                     } label: {
                                         Label("删除", systemImage: "trash")
                                     }
+                                    Button {
+                                        versionHistoryTrip = trip
+                                    } label: {
+                                        Label("历史版本", systemImage: "clock.arrow.circlepath")
+                                    }
+                                    .tint(.blue)
                                 }
                             }
                         }
@@ -52,6 +59,9 @@ struct SavedTripsView: View {
                     Button("完成") { dismiss() }
                 }
             }
+        }
+        .sheet(item: $versionHistoryTrip) { trip in
+            SavedTripVersionHistoryView(model: model, tripID: trip.id)
         }
         .confirmationDialog(
             "删除“\(pendingDeletion?.title ?? "这条行程")”？",
@@ -103,5 +113,66 @@ private struct SavedTripRow: View {
         }
         .frame(minHeight: 56)
         .contentShape(Rectangle())
+    }
+}
+
+
+private struct SavedTripVersionHistoryView: View {
+    @Bindable var model: PlannerViewModel
+    let tripID: SavedTrip.ID
+    @Environment(\.dismiss) private var dismiss
+
+    private var trip: SavedTrip? {
+        model.tripStore.trips.first { $0.id == tripID }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let versions = trip?.versions, !versions.isEmpty {
+                    List {
+                        if let message = model.noticeMessage {
+                            Section {
+                                Text(message)
+                                    .font(.caption)
+                                    .foregroundStyle(AnyTravelPalette.routeDark)
+                            }
+                        }
+                        Section("最近保存前的内容（最多 5 个）") {
+                            ForEach(versions) { version in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(version.savedAt.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("\(version.days.count)天 · \(version.stopCount)个地点 · \(version.title)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Button("恢复这个版本") {
+                                        if let trip {
+                                            model.restoreSavedTripVersion(version, of: trip)
+                                        }
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .frame(minHeight: 44)
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                } else {
+                    ContentUnavailableView(
+                        "还没有历史版本",
+                        systemImage: "clock.arrow.circlepath",
+                        description: Text("再次保存修改后的行程时，原来的内容会留在这里，最多保留 5 个。")
+                    )
+                }
+            }
+            .navigationTitle("历史版本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
     }
 }
