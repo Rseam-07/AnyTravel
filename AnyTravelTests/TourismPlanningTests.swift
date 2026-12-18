@@ -656,6 +656,35 @@ final class TourismPlanningTests: XCTestCase {
         XCTAssertEqual(model.selectedTransportID, cheapTrain.id)
     }
 
+    func testPlaceNoteIsStoredInScheduleAndUndoable() throws {
+        let suiteName = "AnyTravel.TourismPlanningTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AnyTravel-PlaceNote-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: fileURL) }
+        let model = PlannerViewModel(
+            preferencesStore: PlannerPreferencesStore(defaults: defaults),
+            tripStore: TripStore(fileURL: fileURL)
+        )
+        let place = place("拙政园", latitude: 31.3265, longitude: 120.6251, interest: .gardens)
+        model.phase = .ready
+        model.draft.destination = "苏州"
+        model.itineraryDays = [ItineraryDay(index: 0, stops: [place])]
+
+        model.updatePlaceNote("  预约了上午场  ", for: place, in: 0)
+        XCTAssertEqual(model.itineraryDays[0].stops[0].note, "预约了上午场")
+        let schedule = ScheduleBuilder().build(for: model.itineraryDays[0], pace: .relaxed, accommodation: nil)
+        XCTAssertTrue(schedule.contains { $0.detail.contains("备注：预约了上午场") })
+        XCTAssertTrue(model.canUndoItineraryChange)
+        model.undoItineraryChange(refreshRoute: false)
+        XCTAssertNil(model.itineraryDays[0].stops[0].note)
+
+        model.updatePlaceNote("带身份证", for: place, in: 0)
+        model.updatePlaceNote("   ", for: place, in: 0)
+        XCTAssertNil(model.itineraryDays[0].stops[0].note)
+    }
+
     private func place(
         _ name: String,
         latitude: Double,

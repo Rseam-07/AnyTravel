@@ -189,6 +189,8 @@ struct TravelPlace: Codable, Hashable, Identifiable, Sendable {
     var ticketQuote: ProviderQuote?
     var popularity: AttractionPopularity?
     var planningPriority: AttractionPlanningPriority?
+    /// Free-form user note kept with the stop and copied into exports.
+    var note: String?
 
     init(
         id: UUID = UUID(),
@@ -202,7 +204,8 @@ struct TravelPlace: Codable, Hashable, Identifiable, Sendable {
         openingHoursWeek: String? = nil,
         ticketQuote: ProviderQuote? = nil,
         popularity: AttractionPopularity? = nil,
-        planningPriority: AttractionPlanningPriority? = nil
+        planningPriority: AttractionPlanningPriority? = nil,
+        note: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -216,6 +219,7 @@ struct TravelPlace: Codable, Hashable, Identifiable, Sendable {
         self.ticketQuote = ticketQuote
         self.popularity = popularity
         self.planningPriority = planningPriority
+        self.note = note
     }
 }
 

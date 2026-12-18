@@ -1131,6 +1131,25 @@ final class PlannerViewModel {
         planLocks.visits.contains { $0.placeID == place.id }
     }
 
+    func updatePlaceNote(_ note: String, for place: TravelPlace, in dayIndex: Int) {
+        guard let dayPosition = itineraryDays.firstIndex(where: { $0.index == dayIndex }),
+              let stopIndex = itineraryDays[dayPosition].stops.firstIndex(where: { $0.id == place.id })
+        else { return }
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = trimmed.isEmpty ? nil : String(trimmed.prefix(300))
+        guard itineraryDays[dayPosition].stops[stopIndex].note != value else { return }
+        let snapshot = currentItinerarySnapshot()
+        itineraryDays[dayPosition].stops[stopIndex].note = value
+        rememberItineraryForUndo(snapshot)
+        itineraryDidChange(
+            dayIndex: dayIndex,
+            message: value == nil
+                ? "已清除“\(place.name)”的备注。"
+                : "已为“\(place.name)”记下备注。",
+            refreshRoute: false
+        )
+    }
+
     func toggleVisitLock(_ place: TravelPlace, in dayIndex: Int) {
         if let existing = planLocks.visits.firstIndex(where: { $0.placeID == place.id }) {
             planLocks.visits.remove(at: existing)

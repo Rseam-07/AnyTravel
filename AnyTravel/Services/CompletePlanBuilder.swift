@@ -582,7 +582,7 @@ struct ScheduleBuilder {
                     id: "\(day.index)-\(stop.id)",
                     timeText: rangeText(from: start, to: currentMinute),
                     title: stop.name,
-                    detail: "\(stop.interest.visitIntroduction) · 预计停留\(policy.durationText(visitMinutes))\(mealNote)\(openingNote)\(ticketNote)\(lockNote)",
+                    detail: "\(stop.interest.visitIntroduction) · 预计停留\(policy.durationText(visitMinutes))\(mealNote)\(openingNote)\(ticketNote)\(lockNote)\(stop.note.map { " · 备注：\($0)" } ?? "")",
                     placeID: stop.id,
                     visitStartMinute: start,
                     hasTimeConflict: conflictKind != nil,

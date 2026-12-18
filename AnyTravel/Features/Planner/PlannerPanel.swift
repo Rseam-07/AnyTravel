@@ -12,6 +12,7 @@ struct PlannerPanel: View {
     @State private var bookingEditor: BookingEditor?
     @State private var readinessPresented = false
     @State private var sharePreviewPresented = false
+    @State private var noteEditorPlace: TravelPlace?
     @AppStorage("AnyTravelExportIncludesExpenses") private var exportIncludesExpenses = true
     @State private var bookingNote = ""
     @State private var bookingAmount = ""
@@ -57,6 +58,14 @@ struct PlannerPanel: View {
         }
         .sheet(isPresented: $sharePreviewPresented) {
             ShareContentPreviewView(includeExpenses: $exportIncludesExpenses)
+        }
+        .sheet(item: $noteEditorPlace) { place in
+            PlaceNoteEditorView(
+                place: place,
+                dayIndex: model.itineraryDays.first(where: { $0.stops.contains { $0.id == place.id } })?.index
+                    ?? model.selectedDayIndex,
+                model: model
+            )
         }
         .alert(
             "确认已在外部平台预订",
@@ -1851,6 +1860,29 @@ struct PlannerPanel: View {
                 .foregroundStyle(AnyTravelPalette.route)
             }
 
+            if let note = place.note, !note.isEmpty {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(AnyTravelPalette.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        AnyTravelPalette.softSurface,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+            }
+            Button {
+                noteEditorPlace = place
+            } label: {
+                Label(place.note == nil ? "写备注" : "改备注", systemImage: "note.text")
+                    .font(.caption.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(AnyTravelPressStyle())
+            .foregroundStyle(AnyTravelPalette.route)
+            .accessibilityIdentifier("place-note-edit")
+
             if let quote = place.ticketQuote {
                 Divider()
                 HStack(alignment: .center, spacing: 10) {
@@ -2762,5 +2794,53 @@ private struct ShareContentPreviewView: View {
                 }
             }
         }
+    }
+}
+
+
+private struct PlaceNoteEditorView: View {
+    let place: TravelPlace
+    let dayIndex: Int
+    @Bindable var model: PlannerViewModel
+    @State private var text: String
+    @FocusState private var focused: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    init(place: TravelPlace, dayIndex: Int, model: PlannerViewModel) {
+        self.place = place
+        self.dayIndex = dayIndex
+        self.model = model
+        _text = State(initialValue: place.note ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text: $text)
+                        .focused($focused)
+                        .frame(minHeight: 110)
+                        .accessibilityIdentifier("place-note-editor")
+                } header: {
+                    Text("给“\(place.name)”的备注")
+                } footer: {
+                    Text("备注会随行程序列显示，也会写入 PDF、Excel 与日历导出；只保存在本机，不发送给报价渠道或智能向导。最多保留 300 字。")
+                }
+            }
+            .navigationTitle("地点备注")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        model.updatePlaceNote(text, for: place, in: dayIndex)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .onAppear { focused = true }
     }
 }
