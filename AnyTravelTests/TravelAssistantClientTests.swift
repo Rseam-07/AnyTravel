@@ -8,7 +8,7 @@ final class TravelAssistantClientTests: XCTestCase {
             let body = Data(#"{"reply":"已筛选酒店","actions":[{"type":"set_day_count","value":"2"},{"type":"set_budget","value":"1000"},{"type":"set_accommodation_max_price","value":"500"}]}"#.utf8)
             return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
         }
-        let context = try makeContext(mode: .managed)
+        let context = try makeContext()
         let response = try await context.client.interpret(
             input: "第2天住酒店，每晚不超过500元", context: travelContext, settings: context.settings
         )
@@ -153,7 +153,7 @@ final class TravelAssistantClientTests: XCTestCase {
     }
 
     private func makePlannerModel() throws -> (PlannerViewModel, [ItineraryDay]) {
-        let context = try makeContext(mode: .managed)
+        let context = try makeContext()
         let fileURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("AnyTravel-AssistantStaleReply-\(UUID().uuidString).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: fileURL) }
@@ -190,7 +190,7 @@ final class TravelAssistantClientTests: XCTestCase {
             let body = Data(#"{"reply":"脚步已经放慢。","actions":[{"type":"set_pace","value":"relaxed"}],"model":"glm-5.3-flash","capturedAt":"2026-08-31T12:00:00.000Z"}"#.utf8)
             return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
         }
-        let context = try makeContext(mode: .managed)
+        let context = try makeContext()
 
         let result = try await context.client.interpret(
             input: "轻松一点",
@@ -202,90 +202,7 @@ final class TravelAssistantClientTests: XCTestCase {
         XCTAssertEqual(result.model, "glm-5.3-flash")
     }
 
-    func testManagedModeFallsBackToEmbeddedGLMWhenCompanionIsAbsent() async throws {
-        AssistantURLProtocol.requestHandler = { request in
-            XCTAssertEqual(request.url?.host, "open.bigmodel.cn")
-            XCTAssertEqual(request.url?.path, "/api/paas/v4/chat/completions")
-            XCTAssertEqual(request.value(forHTTPHeaderField: "authorization"), "Bearer embedded-secret")
-            let content = #"{"reply":"把脚步留给园林。","actions":[{"type":"add_interest","value":"gardens"}]}"#
-            let body = try JSONSerialization.data(withJSONObject: [
-                "choices": [["message": ["content": content]]]
-            ])
-            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
-        }
-        let suiteName = "AnyTravel.TravelAssistantClientTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
-        let settings = AssistantSettingsStore(
-            defaults: defaults,
-            secretStore: MemoryAssistantSecretStore(),
-            defaultServiceURL: "",
-            managedAPIKey: { "embedded-secret" }
-        )
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [AssistantURLProtocol.self]
-        let client = TravelAssistantClient(
-            session: URLSession(configuration: configuration),
-            managedAPIKey: { "embedded-secret" }
-        )
-
-        XCTAssertTrue(settings.isConfigured)
-        let result = try await client.interpret(
-            input: "想多看看园林",
-            context: travelContext,
-            settings: settings
-        )
-
-        XCTAssertEqual(result.actions, [.init(type: .addInterest, value: "gardens")])
-        XCTAssertEqual(result.model, "glm-5.3-flash")
-    }
-
-    func testCustomModeUsesKeychainSecretAndOpenAICompatiblePath() async throws {
-        AssistantURLProtocol.requestHandler = { request in
-            XCTAssertEqual(request.url?.path, "/api/paas/v4/chat/completions")
-            XCTAssertEqual(request.value(forHTTPHeaderField: "authorization"), "Bearer test-secret")
-            let content = #"{"reply":"把地图移到拙政园。","actions":[{"type":"focus_place","value":"拙政园"}]}"#
-            let body = try JSONSerialization.data(withJSONObject: [
-                "choices": [["message": ["content": content]]]
-            ])
-            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
-        }
-        let context = try makeContext(mode: .custom)
-        context.settings.customBaseURL = "https://open.bigmodel.cn/api/paas/v4"
-        context.settings.customModel = "glm-5.3-flash"
-        try context.settings.saveCustomAPIKey("test-secret")
-
-        let result = try await context.client.interpret(
-            input: "看看拙政园",
-            context: travelContext,
-            settings: context.settings
-        )
-
-        XCTAssertEqual(result.actions, [.init(type: .focusPlace, value: "拙政园")])
-        XCTAssertEqual(result.model, "glm-5.3-flash")
-    }
-
-    func testCustomResponseCannotOperateAnInventedPlace() async throws {
-        AssistantURLProtocol.requestHandler = { request in
-            let content = #"{"reply":"看看寒山寺。","actions":[{"type":"focus_place","value":"寒山寺"},{"type":"set_budget","value":"999999"}]}"#
-            let body = try JSONSerialization.data(withJSONObject: [
-                "choices": [["message": ["content": content]]]
-            ])
-            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
-        }
-        let context = try makeContext(mode: .custom)
-        try context.settings.saveCustomAPIKey("test-secret")
-
-        let result = try await context.client.interpret(
-            input: "看看寒山寺，预算多一些",
-            context: travelContext,
-            settings: context.settings
-        )
-
-        XCTAssertEqual(result.actions, [.init(type: .setBudget, value: "30000")])
-    }
-
-    private func makeContext(mode: AssistantProviderMode) throws -> (
+    private func makeContext() throws -> (
         client: TravelAssistantClient,
         settings: AssistantSettingsStore,
         defaults: UserDefaults
@@ -294,9 +211,7 @@ final class TravelAssistantClientTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defaults.set("https://companion.example/", forKey: PricingBackendClient.serviceURLDefaultsKey)
         addTeardownBlock { defaults.removePersistentDomain(forName: suiteName) }
-        let secretStore = MemoryAssistantSecretStore()
-        let settings = AssistantSettingsStore(defaults: defaults, secretStore: secretStore)
-        settings.mode = mode
+        let settings = AssistantSettingsStore(defaults: defaults)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [AssistantURLProtocol.self]
         return (TravelAssistantClient(session: URLSession(configuration: configuration)), settings, defaults)
@@ -320,14 +235,6 @@ final class TravelAssistantClientTests: XCTestCase {
 }
 
 @MainActor
-private final class MemoryAssistantSecretStore: AssistantSecretStoring {
-    private var value: String?
-
-    func read() throws -> String? { value }
-    func save(_ value: String) throws { self.value = value }
-    func delete() throws { value = nil }
-}
-
 private final class AssistantURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var requestHandler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
 

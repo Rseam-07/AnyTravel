@@ -45,34 +45,6 @@ final class AnyTravelUITests: XCTestCase {
         add(screenshot)
     }
 
-    func testLiveFlightFareReachesTheVisibleTransportCard() throws {
-        #if !ANYTRAVEL_LIVE_TESTS
-        guard ProcessInfo.processInfo.environment["ANYTRAVEL_RUN_LIVE_TESTS"] == "1" else {
-            throw XCTSkip("Live pricing UI test is opt-in")
-        }
-        #endif
-
-        let app = XCUIApplication()
-        app.launchArguments = ["--ui-test-ready", "--ui-test-live-flight", "--ui-test-live-pricing"]
-        app.launch()
-
-        let transportTab = app.buttons["交通"]
-        XCTAssertTrue(transportTab.waitForExistence(timeout: 8))
-        transportTab.tap()
-
-        let pricedFlight = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@", "飞猪旅行", "实时价", "¥")
-        ).firstMatch
-        XCTAssertTrue(pricedFlight.waitForExistence(timeout: 55))
-        XCTAssertTrue(pricedFlight.isHittable)
-        XCTAssertTrue(pricedFlight.isSelected)
-
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "实时航班价格已进入交通卡片"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-    }
-
     func testWelcomeScreenHasAUsableStartingPoint() {
         let app = XCUIApplication()
         app.launchArguments = ["--skip-onboarding"]
@@ -99,7 +71,7 @@ final class AnyTravelUITests: XCTestCase {
         }
 
         XCTAssertTrue(app.staticTexts["出发前，先留下几句偏好"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["携程, 登录"].exists || app.staticTexts["携程"].exists)
+        XCTAssertFalse(app.buttons["携程, 登录"].exists)
         let startButton = app.buttons["开始规划"]
         XCTAssertTrue(startButton.isHittable)
         startButton.tap()
@@ -146,7 +118,7 @@ final class AnyTravelUITests: XCTestCase {
         add(screenshot)
     }
 
-    func testAssistantSettingsExposeManagedAndSecureCustomModes() {
+    func testSettingsUseManagedServiceWithoutAccountSetup() {
         let app = XCUIApplication()
         app.launchArguments = ["--skip-onboarding", "--ui-test-ready", "--ui-test-settings"]
         app.launch()
@@ -154,30 +126,12 @@ final class AnyTravelUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["旅途偏好与价格渠道"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["旅途里的智能向导"].exists)
 
-        let providerPicker = app.segmentedControls["assistant-provider-picker"]
-        XCTAssertTrue(providerPicker.waitForExistence(timeout: 2))
-        let managedMode = providerPicker.buttons["AnyTravel 智能服务"]
-        XCTAssertTrue(managedMode.waitForExistence(timeout: 2))
-        XCTAssertTrue(managedMode.isSelected)
+        XCTAssertTrue(app.buttons["assistant-connection-test"].exists)
+        XCTAssertFalse(app.secureTextFields["assistant-custom-api-key"].exists)
+        XCTAssertFalse(app.buttons["登录"].exists)
         XCTAssertFalse(app.textFields["assistant-custom-base-url"].exists)
-        let customMode = providerPicker.buttons["自定义服务"]
-        XCTAssertTrue(customMode.waitForExistence(timeout: 2))
-        customMode.tap()
-
-        XCTAssertTrue(app.textFields["assistant-custom-base-url"].waitForExistence(timeout: 2))
-        let customModel = app.textFields["assistant-custom-model"]
-        for _ in 0..<2 where !customModel.exists { app.swipeUp() }
-        XCTAssertTrue(customModel.waitForExistence(timeout: 3))
-        let customAPIKey = app.secureTextFields["assistant-custom-api-key"]
-        for _ in 0..<2 where !customAPIKey.exists { app.swipeUp() }
-        XCTAssertTrue(customAPIKey.waitForExistence(timeout: 3))
-
-        let tongcheng = app.staticTexts["同程旅行"]
-        for _ in 0..<4 where !tongcheng.exists { app.swipeUp() }
-        XCTAssertTrue(tongcheng.waitForExistence(timeout: 3))
-
         let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "智能向导与平台登录设置"
+        screenshot.name = "在线规划与价格来源"
         screenshot.lifetime = .keepAlways
         add(screenshot)
     }

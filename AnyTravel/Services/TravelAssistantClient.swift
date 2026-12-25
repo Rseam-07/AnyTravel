@@ -80,21 +80,7 @@ struct TravelAssistantInterpretation: Codable, Equatable, Sendable {
 
 struct TravelAssistantClient {
     private let session: URLSession
-    private let managedAPIKey: () -> String
-    private let managedBaseURL: URL
-    private let managedModel: String
-
-    init(
-        session: URLSession = .shared,
-        managedAPIKey: @escaping () -> String = { EmbeddedServiceConfiguration.zaiAPIKey },
-        managedBaseURL: URL = URL(string: "https://open.bigmodel.cn/api/paas/v4")!,
-        managedModel: String = "glm-5.3-flash"
-    ) {
-        self.session = session
-        self.managedAPIKey = managedAPIKey
-        self.managedBaseURL = managedBaseURL
-        self.managedModel = managedModel
-    }
+    init(session: URLSession = .shared) { self.session = session }
 
     func interpret(
         input: String,
@@ -102,12 +88,7 @@ struct TravelAssistantClient {
         settings: AssistantSettingsStore
     ) async throws -> TravelAssistantInterpretation {
         let requestPayload = TravelAssistantRequest(input: input, context: context)
-        switch settings.mode {
-        case .managed:
-            return try await managedInterpretation(requestPayload, settings: settings)
-        case .custom:
-            return try await customInterpretation(requestPayload, settings: settings)
-        }
+        return try await managedInterpretation(requestPayload, settings: settings)
     }
 
     private func managedInterpretation(
@@ -128,67 +109,7 @@ struct TravelAssistantClient {
             }
         }
 
-        let apiKey = managedAPIKey().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !apiKey.isEmpty else { throw TravelAssistantError.managedServiceNotConfigured }
-        return try await openAIInterpretation(
-            payload,
-            baseURL: managedBaseURL,
-            apiKey: apiKey,
-            model: managedModel
-        )
-    }
-
-    private func customInterpretation(
-        _ payload: TravelAssistantRequest,
-        settings: AssistantSettingsStore
-    ) async throws -> TravelAssistantInterpretation {
-        guard let baseURL = Self.normalizedBaseURL(settings.customBaseURL, allowLocalHTTP: true) else {
-            throw TravelAssistantError.invalidBaseURL
-        }
-        guard let apiKey = try settings.customAPIKey(), !apiKey.isEmpty else {
-            throw TravelAssistantError.missingAPIKey
-        }
-        let model = settings.customModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !model.isEmpty else { throw TravelAssistantError.missingModel }
-        return try await openAIInterpretation(payload, baseURL: baseURL, apiKey: apiKey, model: model)
-    }
-
-    private func openAIInterpretation(
-        _ payload: TravelAssistantRequest,
-        baseURL: URL,
-        apiKey: String,
-        model: String
-    ) async throws -> TravelAssistantInterpretation {
-        let endpoint = baseURL.appendingPathComponent("chat/completions")
-        let body = OpenAIChatRequest(
-            model: model,
-            temperature: 0.1,
-            responseFormat: .init(type: "json_object"),
-            messages: [
-                .init(role: "system", content: Self.systemPrompt),
-                .init(role: "user", content: try String(data: JSONEncoder().encode(payload), encoding: .utf8) ?? "{}")
-            ]
-        )
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 45
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "authorization")
-        request.httpBody = try JSONEncoder().encode(body)
-
-        let data: Data
-        let response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
-        catch { throw TravelAssistantError.network(error.localizedDescription) }
-        try Self.validate(response: response, data: data)
-        guard let content = try? JSONDecoder().decode(OpenAIChatResponse.self, from: data).choices.first?.message.content,
-              let contentData = Self.unfencedJSON(content).data(using: .utf8),
-              var interpretation = try? JSONDecoder.anyTravelAssistant.decode(TravelAssistantInterpretation.self, from: contentData) else {
-            throw TravelAssistantError.invalidResponse
-        }
-        interpretation.model = model
-        interpretation.capturedAt = .now
-        return Self.validated(interpretation, request: payload)
+        throw TravelAssistantError.managedServiceNotConfigured
     }
 
     private func sendJSON<Value: Encodable>(_ value: Value, to url: URL) async throws -> (Data, URLResponse) {
@@ -297,22 +218,6 @@ struct TravelAssistantClient {
         return components.url
     }
 
-    private static func unfencedJSON(_ value: String) -> String {
-        var result = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if result.hasPrefix("```json") { result.removeFirst(7) }
-        else if result.hasPrefix("```") { result.removeFirst(3) }
-        if result.hasSuffix("```") { result.removeLast(3) }
-        return result.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static let systemPrompt = """
-    你是 AnyTravel 的旅行意图控制器。用户可以从一句完全自由的中文开始，也可以修改现有计划。只返回 JSON：
-    {"reply":"简洁、温暖、略有诗意的中文回应","actions":[{"type":"动作","value":"值"}]}
-    允许动作：
-    set_destination(城市或区域)、set_origin(出发城市)、set_day_count(1...7)、set_travelers(1...12)、set_adults(1...8)、set_children_ages(0...17 岁的逗号分隔年龄，最多 6 个)、set_rooms(1...4)、set_seniors(0...8)、set_mobility(none|stroller|wheelchair)、set_budget(1000...30000)、set_pace(relaxed|balanced|full)、set_travel_mode(walking|transit|driving)、set_long_distance_mode(auto|train|flight|driving|coach)、set_start_date(yyyy-MM-dd)、set_end_date(yyyy-MM-dd)、set_accommodation_max_price(100...10000)、set_accommodation_sort(recommended|lowestPrice|closestToAttractions|closestToTransit)、add_interest/remove_interest(gardens|culture|food|nature|family|night)、generate_plan(true|false)、focus_place 与 remove_place（value 必须是 context.places 中完全相同的名称）。
-    当用户明确要求规划、安排行程时返回 generate_plan=true；只是在探索目的地时不要擅自生成。地点会由地图服务核验，所以可以提取用户明确说出的目的地，但不要臆造。不要返回链接、代码或额外字段。无法安全操作时 actions 为空。
-    """
-
     private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -325,19 +230,13 @@ struct TravelAssistantClient {
 
 enum TravelAssistantError: LocalizedError, Equatable {
     case managedServiceNotConfigured
-    case invalidBaseURL
-    case missingAPIKey
-    case missingModel
     case invalidResponse
     case httpFailure(statusCode: Int, message: String?)
     case network(String)
 
     var errorDescription: String? {
         switch self {
-        case .managedServiceNotConfigured: "请先在设置中接通 AnyTravel 伴随服务。"
-        case .invalidBaseURL: "模型服务地址无效；请使用 HTTPS，或本机调试地址。"
-        case .missingAPIKey: "请先把自己的 API Key 安全存入钥匙串。"
-        case .missingModel: "请填写模型名称。"
+        case .managedServiceNotConfigured: "在线规划服务暂时无法连接。"
         case .invalidResponse: "智能向导返回了无法辨认的内容。"
         case let .httpFailure(statusCode, message): "智能向导暂时没有接通（\(statusCode)）\(message.map { "：\($0)" } ?? "")"
         case let .network(message): "智能向导暂时走散了：\(message)"
@@ -348,29 +247,6 @@ enum TravelAssistantError: LocalizedError, Equatable {
 private struct AssistantBackendError: Decodable {
     var error: String?
     var message: String?
-}
-
-private struct OpenAIChatRequest: Encodable {
-    struct Message: Encodable { var role: String; var content: String }
-    struct ResponseFormat: Encodable { var type: String }
-
-    var model: String
-    var temperature: Double
-    var responseFormat: ResponseFormat
-    var messages: [Message]
-
-    enum CodingKeys: String, CodingKey {
-        case model, temperature, messages
-        case responseFormat = "response_format"
-    }
-}
-
-private struct OpenAIChatResponse: Decodable {
-    struct Choice: Decodable {
-        struct Message: Decodable { var content: String }
-        var message: Message
-    }
-    var choices: [Choice]
 }
 
 private extension JSONDecoder {

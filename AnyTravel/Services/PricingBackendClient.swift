@@ -17,13 +17,9 @@ struct PricingProviderIssue: Hashable, Sendable {
         let name = providerDisplayName
         switch status {
         case "disabled": return "\(name)暂未启用"
-        case "login_required": return "\(name)需要重新登录"
-        case "verification_required": return "\(name)需要完成一次人工验证"
-        case "dependency_missing": return "\(name)的采集组件尚未安装"
-        case "browser_unavailable": return "\(name)的浏览器采集环境暂时不可用"
-        case "city_id_missing": return "\(name)暂时无法识别这座城市"
-        case "no_matching_quotes": return "\(name)已查询，但没有与当前地点名称可靠匹配的价格"
-        case "no_visible_cards": return "\(name)页面已打开，但暂时没有可读取的酒店卡片"
+        case "rate_limited", "circuit_open": return "\(name)请求较多，请稍后再查"
+        case "timeout": return "\(name)请求超时，请重试"
+        case "no_matching_quotes": return "\(name)未返回匹配的价格"
         case "station_not_found": return "\(name)暂时无法识别出发地或到达地"
         case "failed":
             let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -92,6 +88,34 @@ struct PricingBackendClient {
     }
 
     var isConfigured: Bool { configuredBaseURL() != nil }
+
+    func hotelDetail(hotelID: String, name: String, destination: String, logistics: TripLogistics) async throws -> RollingGoHotelDetail {
+        struct DetailRequest: Encodable {
+            let hotelID, name, destination, checkIn, checkOut: String
+            let adults, rooms: Int
+            let childrenAges: [Int]
+        }
+        guard let base = configuredBaseURL() else { throw PricingBackendError.serviceNotConfigured }
+        guard let start = logistics.startDate, let end = logistics.endDate,
+              let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: start) else { throw PricingBackendError.missingDates }
+        let body = DetailRequest(hotelID: hotelID, name: name, destination: destination,
+            checkIn: Self.dayFormatter.string(from: start), checkOut: Self.dayFormatter.string(from: max(end,tomorrow)),
+            adults: logistics.effectiveAdults, rooms: logistics.effectiveRooms, childrenAges: logistics.effectiveChildrenAges)
+        var request = URLRequest(url: base.appendingPathComponent("v1/accommodations/detail"), timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw Self.httpError(response: response, data: data)
+        }
+        let detail = try JSONDecoder.anyTravelPricing.decode(RollingGoHotelDetail.self, from: data)
+        guard detail.hotelID == hotelID, detail.checkIn == body.checkIn, detail.checkOut == body.checkOut,
+              detail.roomRatePlans.allSatisfy({ $0.currency == "CNY" && $0.totalPrice > 0 }) else {
+            throw PricingBackendError.invalidResponse
+        }
+        return detail
+    }
 
     func searchAccommodationCatalog(
         destination: String,
@@ -504,9 +528,7 @@ struct PricingBackendClient {
     }
 
     private func configuredBaseURL() -> URL? {
-        let override = (defaults.string(forKey: Self.serviceURLDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = override.isEmpty ? EmbeddedServiceConfiguration.serviceURL : override
-        return Self.normalizedURL(value)
+        Self.normalizedURL(AssistantSettingsStore(defaults: defaults).managedServiceURLText())
     }
 
     private struct ServiceHealth: Decodable { var service: String; var status: String }

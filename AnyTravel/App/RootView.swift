@@ -89,7 +89,6 @@ private enum PlannerRootSheet: String, Identifiable {
 
 struct RootView: View {
     @State private var model = PlannerViewModel()
-    @State private var providerSessionStore = ProviderSessionStore()
     @State private var onboardingDismissedForRun = false
     @State private var panelDetent: PlannerPanelDetent = .medium
     @State private var rootSheet: PlannerRootSheet?
@@ -118,7 +117,7 @@ struct RootView: View {
                 case .library:
                     SavedTripsView(model: model)
                 case .settings:
-                    SettingsView(model: model, sessionStore: providerSessionStore)
+                    SettingsView(model: model)
                 }
             }
                 .presentationDetents([.medium, .large])
@@ -138,9 +137,6 @@ struct RootView: View {
             AttractionSelectionView(model: model)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $bindableModel.activeProviderPage) { destination in
-            ProviderBrowserView(destination: destination)
         }
         .sheet(item: $bindableModel.sharePayload) { payload in
             ActivityShareView(payload: payload)
@@ -162,7 +158,7 @@ struct RootView: View {
                 }
             )
         ) {
-            OnboardingView(model: model, sessionStore: providerSessionStore) {
+            OnboardingView(model: model) {
                 model.persistPlanningDefaults()
                 completedOnboarding = true
                 onboardingDismissedForRun = true
@@ -189,12 +185,10 @@ struct RootView: View {
             rootSheet = .library
         }
         .task {
-            await providerSessionStore.reconcileSavedSessions()
             await model.bootstrapIfNeeded()
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--ui-test-settings") {
                 try? await Task.sleep(for: .milliseconds(250))
-                model.assistantSettings.mode = .managed
                 rootSheet = .settings
             }
             guard ProcessInfo.processInfo.arguments.contains("--motion-showcase-ready") else { return }

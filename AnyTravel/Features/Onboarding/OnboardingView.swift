@@ -2,11 +2,9 @@ import SwiftUI
 
 struct OnboardingView: View {
     @Bindable var model: PlannerViewModel
-    @Bindable var sessionStore: ProviderSessionStore
     let completion: () -> Void
 
     @State private var page = 0
-    @State private var activeProvider: ProviderAccount?
     @Namespace private var progressMotion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -143,9 +141,6 @@ struct OnboardingView: View {
             }
             .padding(.top, 12)
         }
-        .sheet(item: $activeProvider) { provider in
-            ProviderLoginView(provider: provider, sessionStore: sessionStore)
-        }
         .sensoryFeedback(.selection, trigger: page)
         .task {
             #if DEBUG
@@ -262,40 +257,9 @@ struct OnboardingView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("把常用平台带上路（也可稍后）")
-                        .font(.headline)
-                    Text("登录会话会安静地留在应用内，打开报价与预订页时继续使用；密码始终只交给对应平台。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    ForEach(ProviderAccount.allCases) { provider in
-                        Button {
-                            activeProvider = provider
-                        } label: {
-                            HStack(spacing: 11) {
-                                Image(systemName: provider.symbolName)
-                                    .foregroundStyle(.white)
-                                    .frame(width: 34, height: 34)
-                                    .background(AnyTravelPalette.route, in: Circle())
-                                Text(provider.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                Text(sessionStore.isConnected(provider) ? "会话已保存" : "登录")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(sessionStore.isConnected(provider) ? AnyTravelPalette.route : .secondary)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 56)
-                            .background(AnyTravelPalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-                        }
-                        .buttonStyle(AnyTravelPressStyle())
-                        .animation(AnyTravelMotion.snappy(reduceMotion: reduceMotion), value: sessionStore.isConnected(provider))
-                    }
-                }
+                Label("选择日期后自动查房价和车次。机票可到平台核价后填回实付。", systemImage: "calendar.badge.clock")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: 560)
             .padding(.horizontal, 22)

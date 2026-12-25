@@ -31,9 +31,6 @@ targets:
       - package: Polyline
     type: application
     platform: iOS
-    configFiles:
-      Debug: Config/AnyTravel.xcconfig
-      Release: Config/AnyTravelRelease.xcconfig
     sources:
       - path: AnyTravel
         excludes:
@@ -42,16 +39,11 @@ targets:
         excludes:
           - Info.plist
         buildPhase: resources
-      - path: Config/ServiceDefaults.json
-        buildPhase: resources
     info:
       path: AnyTravel/Resources/Info.plist
       properties:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        AnyTravelRollingGoAPIKey: "$(ANYTRAVEL_ROLLINGGO_API_KEY)"
-        AnyTravelAMapWebServiceKey: "$(ANYTRAVEL_AMAP_WEB_SERVICE_KEY)"
-        AnyTravelZAIAPIKey: "$(ANYTRAVEL_ZAI_API_KEY)"
         LSRequiresIPhoneOS: true
         NSLocationWhenInUseUsageDescription: 用于把地图移动到你当前的位置，方便规划从身边出发的路线。
         NSLocalNetworkUsageDescription: 用于连接你自行运行的 AnyTravel 开源报价节点，获取住宿与交通比价结果。
@@ -69,8 +61,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.anytravel.app
         PRODUCT_NAME: AnyTravel
-        MARKETING_VERSION: 0.8.3
-        CURRENT_PROJECT_VERSION: 18
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 19
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor

@@ -59,21 +59,6 @@ final class PlannerViewModel {
 
     @ObservationIgnored private var manuallySelectedTransport: [TransportDirection: UUID] = [:]
 
-    private enum TransportQuoteSource: Int, CaseIterable, Sendable {
-        case backend
-        case railway
-        case fliggy
-        case qunar
-        case tourMind
-        case routeAnyDay
-    }
-
-    private struct TransportQuoteOutcome: Sendable {
-        var source: TransportQuoteSource
-        var result: PricingEnrichmentResult<[TransportOption]>?
-        var issue: PricingProviderIssue?
-    }
-
     private struct BackgroundTransportOutcome {
         var result: PricingEnrichmentResult<[TransportOption]>?
         var failure: String?
@@ -159,7 +144,6 @@ final class PlannerViewModel {
     var pendingAutosave: SavedTrip?
     var quoteRefreshState: QuoteRefreshState = .idle
     var originResolution: DestinationResolution?
-    var activeProviderPage: ProviderBrowserDestination?
     var attractionPickerPresented = false
     var attractionCandidates: [TravelPlace] = []
     var selectedAttractionIDs: Set<TravelPlace.ID> = []
@@ -182,17 +166,10 @@ final class PlannerViewModel {
     @ObservationIgnored private let expensePlanner: ExpensePlanner
     @ObservationIgnored private let scheduleBuilder: ScheduleBuilder
     @ObservationIgnored private let pricingBackendClient: PricingBackendClient
-    @ObservationIgnored private let rollingGoDirectClient: RollingGoDirectClient
-    @ObservationIgnored private let accorOfficialDirectClient: AccorOfficialDirectClient
-    @ObservationIgnored private let hiltonOfficialDirectClient: HiltonOfficialDirectClient
-    @ObservationIgnored private let railway12306DirectClient: Railway12306DirectClient
-    @ObservationIgnored private let liveFlightSearch: LiveFlightSearch
     @ObservationIgnored private let weatherService: TripWeatherService
     @ObservationIgnored private var weatherTask: Task<Void, Never>?
     @ObservationIgnored private var autosaveTask: Task<Void, Never>?
     @ObservationIgnored private let autosaveStore: PlannerAutosaveStore
-    @ObservationIgnored private let fliggyFlightDirectClient: FliggyFlightDirectClient
-    @ObservationIgnored private let qunarFlightDirectClient: QunarFlightDirectClient
     @ObservationIgnored private let preferencesStore: PlannerPreferencesStore
     @ObservationIgnored private var routeRequestID = UUID()
     @ObservationIgnored private var ticketTask: Task<PricingEnrichmentResult<[ItineraryDay]>, Error>?
@@ -228,14 +205,7 @@ final class PlannerViewModel {
         expensePlanner: ExpensePlanner = ExpensePlanner(),
         scheduleBuilder: ScheduleBuilder = ScheduleBuilder(),
         pricingBackendClient: PricingBackendClient = PricingBackendClient(),
-        rollingGoDirectClient: RollingGoDirectClient = RollingGoDirectClient(),
-        accorOfficialDirectClient: AccorOfficialDirectClient = AccorOfficialDirectClient(),
-        hiltonOfficialDirectClient: HiltonOfficialDirectClient = HiltonOfficialDirectClient(),
-        railway12306DirectClient: Railway12306DirectClient = Railway12306DirectClient(),
-        liveFlightSearch: LiveFlightSearch = LiveFlightSearch(),
         weatherService: TripWeatherService = TripWeatherService(),
-        fliggyFlightDirectClient: FliggyFlightDirectClient = FliggyFlightDirectClient(),
-        qunarFlightDirectClient: QunarFlightDirectClient = QunarFlightDirectClient(),
         preferencesStore: PlannerPreferencesStore = PlannerPreferencesStore(),
         tripStore: TripStore = TripStore(),
         autosaveStore: PlannerAutosaveStore = PlannerAutosaveStore()
@@ -253,14 +223,7 @@ final class PlannerViewModel {
         self.expensePlanner = expensePlanner
         self.scheduleBuilder = scheduleBuilder
         self.pricingBackendClient = pricingBackendClient
-        self.rollingGoDirectClient = rollingGoDirectClient
-        self.accorOfficialDirectClient = accorOfficialDirectClient
-        self.hiltonOfficialDirectClient = hiltonOfficialDirectClient
-        self.railway12306DirectClient = railway12306DirectClient
-        self.liveFlightSearch = liveFlightSearch
         self.weatherService = weatherService
-        self.fliggyFlightDirectClient = fliggyFlightDirectClient
-        self.qunarFlightDirectClient = qunarFlightDirectClient
         self.preferencesStore = preferencesStore
         self.tripStore = tripStore
         self.autosaveStore = autosaveStore
@@ -606,11 +569,7 @@ final class PlannerViewModel {
             if ProcessInfo.processInfo.arguments.contains("--ui-test-fresh-library") {
                 try? tripStore.clearAll()
             }
-            if ProcessInfo.processInfo.arguments.contains("--ui-test-live-flight") {
-                seedUITestLiveFlightTrip()
-            } else {
-                seedUITestTrip()
-            }
+            seedUITestTrip()
             if ProcessInfo.processInfo.arguments.contains("--ui-test-live-pricing") {
                 refreshLogisticsInBackground()
             }
@@ -828,48 +787,6 @@ final class PlannerViewModel {
         fitCurrentDay(animated: false)
     }
 
-    private func seedUITestLiveFlightTrip() {
-        seedUITestTrip()
-        draft.destination = "天津市"
-        draft.logistics.origin = "宁波"
-        draft.logistics.preferredLongDistanceMode = .flight
-        let center = Coordinate(latitude: 39.0842, longitude: 117.2009)
-        destination = DestinationResolution(
-            title: "天津市",
-            coordinate: center,
-            region: MKCoordinateRegion(
-                center: center.clLocationCoordinate,
-                span: MKCoordinateSpan(latitudeDelta: 0.16, longitudeDelta: 0.16)
-            )
-        )
-        itineraryDays = [
-            ItineraryDay(
-                index: 0,
-                stops: [
-                    TravelPlace(
-                        name: "天津博物馆",
-                        address: "天津市河西区平江道62号",
-                        coordinate: Coordinate(latitude: 39.0848, longitude: 117.2197),
-                        interest: .culture
-                    )
-                ]
-            )
-        ]
-        accommodations = []
-        selectedAccommodationID = nil
-        accessPoints = [
-            AccessPoint(
-                name: "天津滨海国际机场",
-                coordinate: Coordinate(latitude: 39.1244, longitude: 117.3462),
-                kind: .airport
-            )
-        ]
-        transportOptions = []
-        selectedTransportID = nil
-        returnTransportOptions = []
-        selectedReturnTransportID = nil
-        fitCurrentDay(animated: false)
-    }
     #endif
 
     func resolveDestination() async {
@@ -1592,7 +1509,7 @@ final class PlannerViewModel {
         defer { endRequest(requestID) }
         let localIntent = intentParser.parse(requestText)
         requestedPlaceNames = localIntent.requestedPlaces
-        if assistantSettings.mode == .managed, localIntent.destination != nil,
+        if localIntent.destination != nil,
            localIntent.dayCount != nil || localIntent.shouldGeneratePlan || !requestedPlaceNames.isEmpty,
            requestText.range(of: #"儿童|岁|长辈|轮椅|婴儿|大人|老人|小孩|成人|带娃|无障碍|亲子"#, options: .regularExpression) == nil {
             await applyInitialIntent(localIntent, rawText: requestText)
@@ -2462,9 +2379,7 @@ final class PlannerViewModel {
 
     func testAssistantConnection() async -> String {
         guard assistantSettings.isConfigured else {
-            return assistantSettings.mode == .managed
-                ? "先填写并接通 AnyTravel 伴随服务地址。"
-                : "请补齐服务地址、模型名，并把 API Key 存入钥匙串。"
+            return "在线规划服务暂时无法连接。"
         }
         do {
             let result = try await assistantClient.interpret(
@@ -2472,7 +2387,7 @@ final class PlannerViewModel {
                 context: assistantContext,
                 settings: assistantSettings
             )
-            return "已接通 \(result.model ?? assistantSettings.customModel)：\(result.reply)"
+            return "已接通 \(result.model ?? "AnyTravel")：\(result.reply)"
         } catch {
             return error.localizedDescription
         }
@@ -3421,9 +3336,6 @@ final class PlannerViewModel {
         let wantsLiveQuotes = draft.logistics.hasDates
         let trimmedOrigin = draft.logistics.origin.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasAccommodationPriceSource = pricingBackendClient.isConfigured
-            || rollingGoDirectClient.isConfigured
-            || accorOfficialDirectClient.isAvailable
-            || hiltonOfficialDirectClient.isAvailable
         let hasTransportPriceSource = !draft.logistics.skipTransport && !trimmedOrigin.isEmpty
         let hasAnyPriceSource = hasAccommodationPriceSource || hasTransportPriceSource
         let canRequestAccommodationQuotes = wantsLiveQuotes && hasAccommodationPriceSource
@@ -3463,6 +3375,14 @@ final class PlannerViewModel {
             return result
         } : nil
         let ticketQuery = ticketTask
+        let searchDraft = draft
+        let catalogTask = canRequestAccommodationQuotes && !draft.logistics.skipAccommodation
+            ? Task { [pricingBackendClient] in
+                try await pricingBackendClient.searchAccommodationCatalog(
+                    destination: searchDraft.destination, logistics: searchDraft.logistics
+                )
+            } : nil
+        defer { catalogTask?.cancel() }
 
         let previousAccommodationName = selectedAccommodation?.name
         var accommodationDiscovery: AccommodationDiscoveryResult?
@@ -3516,89 +3436,22 @@ final class PlannerViewModel {
             logisticsStatusMessage = draft.logistics.hasDates
                 ? "正在同时读取酒店、班次与这一刻的价格"
                 : "正在沿景点整理合适的落脚处"
-            if canRequestAccommodationQuotes {
-                let anchors = itineraryDays.compactMap { $0.stops.first?.name }
-                // Start every source together, then publish in product priority:
-                // RollingGo first, selected-date brand rates next, broad backend
-                // aggregation after that. This keeps the fastest useful result on
-                // screen without making later sources block one another.
-                let rollingTask: Task<PricingEnrichmentResult<[AccommodationCatalogEntry]>?, Never>? =
-                    rollingGoDirectClient.isConfigured ? Task { [rollingGoDirectClient] in
-                        try? await rollingGoDirectClient.searchAccommodationCatalog(
-                            destination: draft.destination,
-                            logistics: draft.logistics,
-                            anchors: anchors
-                        )
-                    } : nil
-                let accorTask = Task { [accorOfficialDirectClient] in
-                    try? await accorOfficialDirectClient.searchAccommodationCatalog(
-                        destination: draft.destination,
-                        logistics: draft.logistics
-                    )
-                }
-                let hiltonTask = Task { [hiltonOfficialDirectClient] in
-                    try? await hiltonOfficialDirectClient.searchAccommodationCatalog(
-                        destination: draft.destination,
-                        logistics: draft.logistics
-                    )
-                }
-                let backendCatalogTask: Task<PricingEnrichmentResult<[AccommodationCatalogEntry]>?, Never>? =
-                    pricingBackendClient.isConfigured ? Task { [pricingBackendClient] in
-                        try? await pricingBackendClient.searchAccommodationCatalog(
-                            destination: draft.destination,
-                            logistics: draft.logistics,
-                            anchors: anchors
-                        )
-                    } : nil
-                defer {
-                    rollingTask?.cancel()
-                    accorTask.cancel()
-                    hiltonTask.cancel()
-                    backendCatalogTask?.cancel()
-                }
-                let orderedCatalogTasks: [(String, Task<PricingEnrichmentResult<[AccommodationCatalogEntry]>?, Never>?)] = [
-                    ("道旅 RollingGo", rollingTask),
-                    ("雅高集团官网", accorTask),
-                    ("希尔顿官网", hiltonTask),
-                    ("多渠道在线服务", backendCatalogTask)
-                ]
-                for (sourceName, task) in orderedCatalogTasks {
-                    guard let task else { continue }
-                    guard let catalog = await task.value else {
-                        if !Task.isCancelled { pricingFailures.append("\(sourceName)本次没有返回结果") }
-                        continue
-                    }
-                    guard !Task.isCancelled else { return }
+            if let catalogTask {
+                do {
+                    let catalog = try await catalogTask.value
+                    try Task.checkCancellation()
+                    guard draft.destination == searchDraft.destination, draft.logistics == searchDraft.logistics else { return }
                     discovery = await logisticsSearchService.mergingCatalog(
-                        catalog.value,
-                        into: discovery,
-                        around: destination,
-                        itineraryDays: itineraryDays,
-                        draft: draft
+                        catalog.value, into: discovery, around: destination, itineraryDays: itineraryDays, draft: draft
                     )
+                    try Task.checkCancellation()
                     publishAccommodationDiscovery(discovery, preserving: previousAccommodationName)
                     receivedQuoteCount += catalog.receivedCount
                     latestCapture = max(latestCapture ?? catalog.capturedAt, catalog.capturedAt)
                     allResultsCached = allResultsCached && catalog.isCached
                     pricingIssues.append(contentsOf: catalog.issues.map(\.message))
-                }
-            }
-            if canRequestBackendQuotes {
-                do {
-                    let result = try await pricingBackendClient.enrichAccommodationQuotes(
-                        discovery.options,
-                        destination: draft.destination,
-                        logistics: draft.logistics
-                    )
-                    discovery.options = result.value
-                    publishAccommodationDiscovery(discovery, preserving: previousAccommodationName)
-                    receivedQuoteCount += result.receivedCount
-                    latestCapture = max(latestCapture ?? result.capturedAt, result.capturedAt)
-                    allResultsCached = allResultsCached && result.isCached
-                    pricingIssues.append(contentsOf: result.issues.map(\.message))
-                } catch {
-                    pricingFailures.append(Self.pricingFailureText(error))
-                }
+                } catch is CancellationError { return }
+                catch { pricingFailures.append(Self.pricingFailureText(error)) }
             }
         }
 
@@ -3737,7 +3590,7 @@ final class PlannerViewModel {
     var canCheckSelectedHotelRooms: Bool {
         selectedAccommodation?.providerHotelIDs?["rollinggo"] != nil
             && draft.logistics.hasDates
-            && rollingGoDirectClient.isConfigured
+            && pricingBackendClient.isConfigured
     }
 
     private func clearHotelDetail() {
@@ -3762,7 +3615,7 @@ final class PlannerViewModel {
             hotelDetailStatusMessage = "先补充入住和离店日期，再核对房型与总价。"
             return
         }
-        guard rollingGoDirectClient.isConfigured else {
+        guard pricingBackendClient.isConfigured else {
             hotelDetailStatusMessage = "内置酒店价格源尚未配置，无法核对房型。"
             return
         }
@@ -3776,8 +3629,8 @@ final class PlannerViewModel {
         hotelDetailTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let detail = try await self.rollingGoDirectClient.hotelDetail(
-                    hotelID: hotelID, name: selected.name, logistics: logistics
+                let detail = try await self.pricingBackendClient.hotelDetail(
+                    hotelID: hotelID, name: selected.name, destination: self.draft.destination, logistics: logistics
                 )
                 guard !Task.isCancelled, self.hotelDetailRequestID == requestID,
                       self.selectedAccommodationID == selected.id else { return }
@@ -4029,15 +3882,8 @@ final class PlannerViewModel {
             noticeMessage = "\(quote.provider.title) 的购买链接会在报价适配器返回后出现。"
             return
         }
-        if let provider = ProviderAccount(travelProvider: quote.provider) {
-            activeProviderPage = ProviderBrowserDestination(
-                provider: provider,
-                url: url,
-                title: quote.provider.title
-            )
-        } else {
-            UIApplication.shared.open(url)
-        }
+        guard url.scheme?.lowercased() == "https" else { return }
+        UIApplication.shared.open(url)
     }
 
     func persistPlanningDefaults() {
@@ -4165,82 +4011,13 @@ final class PlannerViewModel {
         let logistics = draft.logistics
         let currentAccessPoints = accessPoints
         let accommodation = selectedAccommodation
-        let backendEnabled = pricingBackendClient.isConfigured
-        let preferred = logistics.preferredLongDistanceMode ?? selectedTransport?.mode
-
-        return try await withThrowingTaskGroup(of: TransportQuoteOutcome.self) { group in
-            for source in TransportQuoteSource.allCases where source != .backend || backendEnabled {
-                group.addTask { [self] in
-                    await transportQuoteOutcome(
-                        source: source, currentOptions: currentOptions, origin: origin,
-                        destination: destinationName, logistics: logistics,
-                        accessPoints: currentAccessPoints, accommodation: accommodation
-                    )
-                }
-            }
-            // Replay in the same provider order on every arrival. A late aggregate
-            // response cannot wipe out direct fares or a selection made while waiting.
-            var responses: [TransportQuoteOutcome] = []
-            var result = mergedTransportQuotes([], options: currentOptions)
-            for try await response in group {
-                try Task.checkCancellation()
-                guard draft.destination == destinationName, draft.logistics == logistics else {
-                    throw CancellationError()
-                }
-                responses.append(response)
-                result = mergedTransportQuotes(responses, options: currentOptions)
-                if let count = response.result?.receivedCount, count > 0 {
-                    publishTransportQuotes(result.value, preferred: preferred)
-                }
-            }
-            return result
-        }
-    }
-
-    private func mergedTransportQuotes(
-        _ outcomes: [TransportQuoteOutcome], options: [TransportOption]
-    ) -> PricingEnrichmentResult<[TransportOption]> {
-        var result = PricingEnrichmentResult(
-            value: options, receivedCount: 0, capturedAt: Date.distantPast, isCached: true, issues: []
+        let result = try await pricingBackendClient.enrichTransportOptions(
+            currentOptions, origin: origin, destination: destinationName, logistics: logistics,
+            accessPoints: currentAccessPoints, accommodation: accommodation
         )
-        for outcome in outcomes.sorted(by: { $0.source.rawValue < $1.source.rawValue }) {
-            if let issue = outcome.issue { result.issues.append(issue) }
-            guard let enrichment = outcome.result else { continue }
-            result.issues.append(contentsOf: enrichment.issues)
-            guard enrichment.receivedCount > 0 else { continue }
-            result.receivedCount += enrichment.receivedCount
-            result.capturedAt = max(result.capturedAt, enrichment.capturedAt)
-            result.isCached = result.isCached && enrichment.isCached
-            switch outcome.source {
-            case .backend:
-                result.value = enrichment.value
-            case .railway:
-                let incoming = enrichment.value.filter { option in
-                    option.mode == .train && option.quotes.contains { $0.provider == .railway12306 }
-                }
-                result.value = NativeRailwayOptionMerger.merging(incoming, into: result.value)
-            case .fliggy, .qunar, .tourMind, .routeAnyDay:
-                let provider: TravelProvider = switch outcome.source {
-                case .fliggy: .fliggy
-                case .tourMind: .tourMind
-                case .routeAnyDay: .routeAnyDay
-                default: .qunar
-                }
-                for direction in [TransportDirection.outbound, .returnTrip] {
-                    let incoming = enrichment.value.filter { option in
-                        option.mode == .flight && option.journeyDirection == direction
-                            && option.quotes.contains { $0.provider == provider }
-                    }
-                    result.value = NativeFlightOptionMerger.merging(
-                        incoming, into: result.value, provider: provider, direction: direction
-                    )
-                }
-            }
-        }
-        if result.receivedCount == 0 {
-            result.capturedAt = .now
-            result.isCached = false
-        }
+        try Task.checkCancellation()
+        guard draft.destination == destinationName, draft.logistics == logistics else { throw CancellationError() }
+        publishTransportQuotes(result.value, preferred: logistics.preferredLongDistanceMode ?? selectedTransport?.mode)
         return result
     }
 
@@ -4281,83 +4058,6 @@ final class PlannerViewModel {
         if returnTransportOptions != inbound.0 { returnTransportOptions = inbound.0 }
         if selectedTransportID != outbound.1 { selectedTransportID = outbound.1 }
         if selectedReturnTransportID != inbound.1 { selectedReturnTransportID = inbound.1 }
-    }
-
-    private func transportQuoteOutcome(
-        source: TransportQuoteSource,
-        currentOptions: [TransportOption],
-        origin: String,
-        destination: String,
-        logistics: TripLogistics,
-        accessPoints: [AccessPoint],
-        accommodation: AccommodationOption?
-    ) async -> TransportQuoteOutcome {
-        do {
-            let result = switch source {
-            case .backend:
-                try await pricingBackendClient.enrichTransportOptions(
-                    currentOptions,
-                    origin: origin,
-                    destination: destination,
-                    logistics: logistics,
-                    accessPoints: accessPoints,
-                    accommodation: accommodation
-                )
-            case .railway:
-                try await railway12306DirectClient.enrichTransportOptions(
-                    currentOptions,
-                    origin: origin,
-                    destination: destination,
-                    logistics: logistics,
-                    accessPoints: accessPoints,
-                    accommodation: accommodation
-                )
-            case .fliggy:
-                try await fliggyFlightDirectClient.enrichTransportOptions(
-                    currentOptions,
-                    origin: origin,
-                    destination: destination,
-                    logistics: logistics,
-                    accessPoints: accessPoints,
-                    accommodation: accommodation
-                )
-            case .tourMind, .routeAnyDay:
-                try await liveFlightSearch.search(
-                    source == .tourMind ? .tourMind : .routeAnyDay,
-                    origin: origin, destination: destination,
-                    logistics: logistics, accessPoints: accessPoints
-                )
-            case .qunar:
-                try await qunarFlightDirectClient.enrichTransportOptions(
-                    currentOptions,
-                    origin: origin,
-                    destination: destination,
-                    logistics: logistics,
-                    accessPoints: accessPoints,
-                    accommodation: accommodation
-                )
-            }
-            return TransportQuoteOutcome(source: source, result: result, issue: nil)
-        } catch is CancellationError {
-            return TransportQuoteOutcome(source: source, result: nil, issue: nil)
-        } catch {
-            let provider = switch source {
-            case .backend: "在线交通服务"
-            case .railway: "12306"
-            case .fliggy: "fliggy"
-            case .qunar: "qunar"
-            case .tourMind: "TourMind"
-            case .routeAnyDay: "RouteAnyDay"
-            }
-            let detail = source == .backend
-                ? "多渠道结果暂未抵达，已改由应用内实时来源继续：\(Self.pricingFailureText(error))"
-                : Self.pricingFailureText(error)
-            return TransportQuoteOutcome(
-                source: source,
-                result: nil,
-                issue: PricingProviderIssue(provider: provider, status: "failed", detail: detail)
-            )
-        }
     }
 
     private static func pricingFailureText(_ error: Error) -> String {
