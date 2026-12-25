@@ -2,7 +2,7 @@ import { AMapError, searchAMapPlaces } from "../src/amap-service.mjs";
 import { AssistantError, interpretAssistantRequest } from "../src/assistant-service.mjs";
 import { GeocodeError, geocodeCity } from "../src/geocode-service.mjs";
 import { OverpassError, searchPlacesAround } from "../src/overpass-service.mjs";
-import { RequestError, searchAccommodationCatalog, searchAccommodationQuotes, searchTransportOptions } from "../src/quote-service.mjs";
+import { RequestError, accommodationDetail, searchAccommodationCatalog, searchAccommodationQuotes, searchTransportOptions } from "../src/quote-service.mjs";
 import { referenceTickets } from "../src/official-ticket-policies.mjs";
 export { HandbookRoom } from "./handbook-room.mjs";
 
@@ -12,6 +12,7 @@ const handlers = {
   "/v1/places/poi": searchPlacesAround,
   "/v1/places/geocode": geocodeCity,
   "/v1/quotes/accommodations": searchAccommodationQuotes,
+  "/v1/accommodations/detail": accommodationDetail,
   "/v1/accommodations/search": searchAccommodationCatalog,
   "/v1/quotes/transport": searchTransportOptions,
   "/v1/quotes/tickets": referenceTickets

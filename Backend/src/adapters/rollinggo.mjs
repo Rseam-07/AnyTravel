@@ -1,184 +1,108 @@
-import {
-  catalogHotelFromObject,
-  parseMCPPayload,
-  quoteForRequestedHotel
-} from "../lib/rollinggo-parser.mjs";
-import { isoNow } from "../lib/normalize.mjs";
+import { catalogHotelFromObject, parseMCPPayload, quoteForRequestedHotel } from "../lib/rollinggo-parser.mjs";
+import { QueryError, QueryGate, diagnostic } from "../lib/query-gate.mjs";
+import { hotelLinks } from "../lib/deeplinks.mjs";
 
-const MAX_CANDIDATE_QUERIES = 12;
+const catalog = new QueryGate({ ttl: 180_000, limit: 35 });
+const details = new QueryGate({ ttl: 120_000, limit: 45 });
 
 export class RollingGoAdapter {
-  name = "rollinggo";
+  constructor(env = process.env) { this.env = env; }
 
-  async discover(request) {
-    const apiKey = process.env.ROLLINGGO_API_KEY;
-    if (!apiKey) return { hotels: [], diagnostics: [{ provider: this.name, status: "disabled" }] };
-    const stayNights = Math.max(daysBetween(request.checkIn, request.checkOut), 1);
-    const capturedAt = isoNow();
+  async query(tool, args) {
+    const response = await fetch(this.env.ROLLINGGO_ENDPOINT || "https://mcp.rollinggo.cn/mcp", {
+      method: "POST", redirect: "error",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream",
+        authorization: "Bearer " + this.env.ROLLINGGO_API_KEY },
+      body: JSON.stringify({ jsonrpc: "2.0", id: Date.now(), method: "tools/call", params: { name: tool, arguments: args } }),
+      signal: AbortSignal.timeout(7500)
+    });
+    if (response.status === 429) throw new QueryError("rate_limited");
+    if (!response.ok) throw new QueryError("failed");
+    const parsed = parseMCPPayload(await response.text());
+    const items = Array.isArray(parsed) ? parsed : [parsed];
+    if (!items.some(i => i && typeof i === "object" && i.success !== false)) throw new QueryError("failed");
+    return items;
+  }
+
+  async lookup(request, candidates = false) {
+    const { destination, checkIn, checkOut, adults, rooms, childrenAges } = request;
+    const stayNights = daysBetween(checkIn, checkOut);
+    const key = JSON.stringify([this.env.ROLLINGGO_ENDPOINT, destination, checkIn, checkOut, adults, rooms, childrenAges]);
     try {
-      const adultCount = Math.min(Math.max(Number(request.adults || 2), 1), 8);
-      const childrenAges = Array.isArray(request.childrenAges)
-        ? request.childrenAges.filter((age) => Number.isInteger(age) && age >= 0 && age <= 17).slice(0, 6)
-        : [];
-      const requestedSize = Math.min(Math.max(Number(request.size || 20), 1), 20);
-      const querySpecs = [{
-        originQuery: `查找${request.destination}适合${adultCount}人入住的酒店、民宿和公寓，比较${stayNights}晚实时价格`,
-        place: request.destination,
-        placeType: "城市",
-        size: requestedSize
-      }];
-      for (const anchor of (request.anchors || []).slice(0, 3)) {
-        querySpecs.push({
-          originQuery: `查找靠近${request.destination}${anchor}、适合${adultCount}人入住的酒店和民宿，比较${stayNights}晚实时价格`,
-          place: anchor,
-          placeType: "景点",
-          size: Math.min(requestedSize, 10)
+      if (!this.env.ROLLINGGO_API_KEY) throw new QueryError("disabled");
+      const { value, cached } = await catalog.run(key, async () => {
+        const result = await this.query("searchHotels", {
+          originQuery: "查找" + destination + "的可订酒店和公寓，比较入住期间的房费",
+          place: destination, placeType: "城市", size: 20,
+          checkInParam: { checkInDate: checkIn, stayNights, adultCount: adults, childrenAges, rooms }
         });
-      }
-      const settled = await Promise.allSettled(querySpecs.map((spec, index) => this.#callSearch({
-        apiKey,
-        requestID: Date.now() + index,
-        argumentsValue: {
-          ...spec,
-          checkInParam: {
-            checkInDate: request.checkIn,
-            stayNights,
-            adultCount,
-            childrenAges,
-            rooms: Math.min(Math.max(Number(request.rooms || 1), 1), 4)
-          }
-        }
-      })));
-      const seen = new Set();
-      const payloads = settled
-        .filter((result) => result.status === "fulfilled")
-        .map((result) => result.value);
-      const failedCount = settled.length - payloads.length;
-      const hotels = collectHotelObjects(payloads)
-        .map((hotel) => catalogHotelFromObject(hotel, stayNights, capturedAt))
-        .filter(Boolean)
-        .map((hotel) => ({ ...hotel, provider: this.name, source: this.name }))
-        .filter((hotel) => {
-          const key = `${hotel.name}|${hotel.latitude.toFixed(4)}|${hotel.longitude.toFixed(4)}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        })
-        .slice(0, 40);
-      return {
-        hotels,
-        diagnostics: [{
-          provider: this.name,
-          status: hotels.length ? (failedCount ? "partial" : "ok") : "no_matching_quotes",
-          queryCount: querySpecs.length,
-          failedCount,
-          resultCount: hotels.length,
-          capturedAt
-        }]
-      };
+        const items = collectHotelObjects(result).slice(0, 50);
+        return { items, capturedAt: new Date().toISOString() };
+      });
+      const { items, capturedAt } = value;
+      const rows = candidates
+        ? request.hotels.map(h => quoteForRequestedHotel(items, h, stayNights, capturedAt)).filter(Boolean)
+        : items.map(h => catalogHotelFromObject(h, stayNights, capturedAt)).filter(Boolean)
+          .map(h => ({ ...h, provider: "rollinggo", source: "rollinggo" }));
+      return { rows, capturedAt, cached, diagnostics: [{ provider: "rollinggo", status: rows.length ? "ok" : "no_matching_quotes",
+        resultCount: rows.length, capturedAt, cached }] };
     } catch (error) {
-      return { hotels: [], diagnostics: [{ provider: this.name, status: "failed", detail: error.message }] };
+      return { rows: [], capturedAt: new Date().toISOString(), cached: false, diagnostics: [diagnostic("rollinggo", error)] };
     }
   }
 
-  async search(request) {
-    const apiKey = process.env.ROLLINGGO_API_KEY;
-    if (!apiKey) return { quotes: [], diagnostics: [{ provider: this.name, status: "disabled" }] };
-
-    const stayNights = Math.max(daysBetween(request.checkIn, request.checkOut), 1);
-    const candidates = request.hotels.slice(0, MAX_CANDIDATE_QUERIES);
-    const settled = await Promise.allSettled(
-      candidates.map((hotel, index) => this.#searchCandidate({
-        hotel,
-        request,
-        stayNights,
-        apiKey,
-        requestID: Date.now() + index
-      }))
-    );
-
-    const capturedAt = isoNow();
-    const quotes = [];
-    let resultCount = 0;
-    let failedCount = 0;
-
-    for (let index = 0; index < settled.length; index += 1) {
-      const result = settled[index];
-      if (result.status === "rejected") {
-        failedCount += 1;
-        continue;
-      }
-      resultCount += result.value.hotelObjects.length;
-      const quote = quoteForRequestedHotel(
-        result.value.hotelObjects,
-        candidates[index],
-        stayNights,
-        capturedAt
-      );
-      if (quote) quotes.push(quote);
+  async getHotelDetail(request) {
+    const { hotelID, name, checkIn, checkOut, adults, rooms, childrenAges } = request;
+    const args = {
+      hotelId: Number(hotelID),
+      dateParam: { checkInDate: checkIn, checkOutDate: checkOut },
+      occupancyParam: { adultCount: Math.ceil(adults / rooms), childCount: childrenAges.length,
+        childAgeDetails: childrenAges, roomCount: rooms },
+      localeParam: { countryCode: "CN", currency: "CNY" }
+    };
+    const links = hotelLinks(request, {name});
+    try {
+      if (!this.env.ROLLINGGO_API_KEY) throw new QueryError("disabled");
+      const key = JSON.stringify([this.env.ROLLINGGO_ENDPOINT, args]);
+      const { value, cached } = await details.run(key, async () => {
+        const items = await this.query("getHotelDetail", args);
+        const raw = items.find(i => i?.success === true && String(i.hotelId) === String(hotelID)
+          && i.checkIn === checkIn && i.checkOut === checkOut);
+        if (!raw || !Array.isArray(raw.roomRatePlans)) throw new QueryError("invalid_detail");
+        const capturedAt = new Date().toISOString();
+        const bookingURL = /^https:\/\//i.test(raw.bookingUrl) ? raw.bookingUrl : null;
+        const roomRatePlans = raw.roomRatePlans.map((p, index) =>
+          normalizeRoom(p, index, daysBetween(checkIn, checkOut), capturedAt, bookingURL, rooms))
+          .filter(Boolean).sort((a,b) => a.totalPrice - b.totalPrice).slice(0, 16);
+        return { hotelID: String(hotelID), name: raw.name || name, checkIn, checkOut, capturedAt, bookingURL, roomRatePlans };
+      });
+      return { ...value, cached, links, diagnostics: [{ provider:"rollinggo", status: value.roomRatePlans.length ? "ok" : "no_matching_quotes" }] };
+    } catch (error) {
+      return { hotelID: String(hotelID), name, checkIn, checkOut, links, capturedAt: new Date().toISOString(),
+        cached: false, roomRatePlans: [], diagnostics: [diagnostic("rollinggo", error)] };
     }
-
-    const status = failedCount === candidates.length ? "failed" : "ok";
-    return {
-      quotes,
-      diagnostics: [{
-        provider: this.name,
-        status,
-        queryCount: candidates.length,
-        failedCount,
-        resultCount,
-        matchedCount: quotes.length,
-        capturedAt
-      }]
-    };
   }
+}
 
-  async #searchCandidate({ hotel, request, stayNights, apiKey, requestID }) {
-    const payload = await this.#callSearch({
-      apiKey,
-      requestID,
-      argumentsValue: {
-        originQuery: `查找${hotel.name}，${request.adults}人，${stayNights}晚`,
-        place: hotel.name,
-        placeType: "酒店",
-        checkInParam: {
-          checkInDate: request.checkIn,
-          stayNights,
-          adultCount: Math.min(Math.max(Number(request.adults || 2), 1), 8),
-          childrenAges: Array.isArray(request.childrenAges) ? request.childrenAges.slice(0, 6) : [],
-          rooms: Math.min(Math.max(Number(request.rooms || 1), 1), 4)
-        },
-        size: 3
-      }
-    });
-    return { hotelObjects: collectHotelObjects(payload) };
-  }
-
-  async #callSearch({ apiKey, requestID, argumentsValue }) {
-    const body = {
-      jsonrpc: "2.0",
-      method: "tools/call",
-      params: {
-        name: "searchHotels",
-        arguments: argumentsValue
-      },
-      id: requestID
-    };
-
-    const response = await fetch(process.env.ROLLINGGO_ENDPOINT || "https://mcp.rollinggo.cn/mcp", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        authorization: `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(22_000)
-    });
-
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return parseMCPPayload(await response.text());
-  }
+function normalizeRoom(p, index, nights, fetchedAt, bookingURL, rooms) {
+  if (!p || String(p.currency).toUpperCase() !== "CNY" || !/^\d{1,8}(\.\d{1,4})?$/.test(p.totalPrice)
+      || Number(p.totalPrice) <= 0) return null;
+  const inventoryCount = p.inventoryCount == null ? null : Number(p.inventoryCount);
+  if (inventoryCount != null && (!Number.isInteger(inventoryCount) || inventoryCount < rooms)) return null;
+  const totalPrice = Number(p.totalPrice);
+  const cancellationPolicy = (p.cancellationPolicies || []).map(v => v.description).filter(Boolean).join(" · ") || null;
+  const ratePlanName = p.ratePlanName || null;
+  const meal = String(p.mealPlan || ratePlanName || "");
+  return { id: String(p.ratePlanId || p.roomTypeId || "rate") + "-" + index,
+    roomName: p.roomNameCn || p.roomName || ratePlanName || "房型待核", ratePlanName,
+    bedType: p.bedTypeDescription && p.bedTypeDescription !== "unknown" ? p.bedTypeDescription : null,
+    currency: "CNY", totalPrice, nightlyPrice: Math.round(100 * totalPrice / nights) / 100,
+    inventoryCount, isOnRequest: typeof p.isOnRequest === "boolean" ? p.isOnRequest : null,
+    breakfastIncluded: typeof p.breakfastIncluded === "boolean" ? p.breakfastIncluded
+      : /无早|不含早|room only/i.test(meal) ? false : /含早|双早|单早|早餐包含|breakfast included/i.test(meal) ? true : null,
+    freeCancellation: typeof p.freeCancellation === "boolean" ? p.freeCancellation
+      : /不可取消|不可退|不支持免费取消|non.refundable/i.test(cancellationPolicy) ? false : null,
+    cancellationPolicy, fetchedAt, bookingURL };
 }
 
 function collectHotelObjects(value, output = []) {

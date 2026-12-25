@@ -1,3 +1,17 @@
+import knowledge from "../../Web/src/knowledge/cities.json" with { type: "json" };
+
+function baseTicket(attraction, destination) {
+  const city = knowledge.cities.find(c => c.city === String(destination).trim().replace(/市$/, ""));
+  const place = city?.places.find(p => p.name === attraction.name);
+  const ticket = place?.ticket?.trim();
+  if (!ticket || /以出发前|待核实|待确认/.test(ticket)) return null;
+  const match = ticket.match(/^(?:成人票?|门票)?\s*(\d+)\s*元(?:\/人)?(?:[，,。]|$)/);
+  const amountCNY = /^免费(?:[，,。]|$)/.test(ticket) ? 0 : match ? Number(match[1]) : null;
+  if (amountCNY === null && !/需预约|提前预约|闭馆|闭园/.test(ticket)) return null;
+  return { attractionID: attraction.id, attractionName: attraction.name, provider:"reference", kind:"indicative",
+    amountCNY, unit:"perPerson", priceType:"admission", capturedAt: knowledge.harvestedAt,
+    note: "参考门票 · " + ticket + "。开放和预约情况请到官方渠道确认。" };
+}
 // Reviewed against the public booking rules on 2026-09-28. This is the adult
 // admission tariff, never an availability or reservation confirmation.
 const palace = {
@@ -21,7 +35,7 @@ export function referenceTickets(request, { now = () => new Date() } = {}) {
       || request.attractions.length > 30 || request.attractions.some(p => !p?.id || !p?.name)) {
     throw Object.assign(new Error("invalid_attractions"), { status: 400 });
   }
-  const quotes = request.attractions.map(place => officialTicketQuote(place, request.destination, request.visitDate, now())).filter(Boolean);
+  const quotes = request.attractions.map(place => officialTicketQuote(place, request.destination, request.visitDate, now()) ?? baseTicket(place, request.destination)).filter(Boolean);
   return { quotes, capturedAt: now().toISOString(), cached: false,
     diagnostics: [{ provider: "official-policy", status: quotes.length ? "ok" : "no_matching_quotes", resultCount: quotes.length }] };
 }

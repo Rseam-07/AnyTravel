@@ -110,6 +110,8 @@ export function normalizeAccommodationName(value = "") {
 }
 
 export function isSameAccommodation(lhs, rhs) {
+  if (lhs.provider === "rollinggo" && rhs.provider === "rollinggo" && lhs.providerHotelID && rhs.providerHotelID)
+    return lhs.providerHotelID === rhs.providerHotelID;
   const lhsName = normalizeAccommodationName(lhs.name);
   const rhsName = normalizeAccommodationName(rhs.name);
   if (!lhsName || !rhsName) return false;

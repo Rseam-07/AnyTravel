@@ -8,6 +8,7 @@ import { GeocodeError, geocodeCity } from "./geocode-service.mjs";
 import { OverpassError, searchPlacesAround } from "./overpass-service.mjs";
 import {
   RequestError,
+  accommodationDetail,
   searchAccommodationCatalog,
   searchAccommodationQuotes,
   searchTransportOptions
@@ -75,12 +76,16 @@ const server = http.createServer(async (request, response) => {
     }
     if (request.method === "POST" && request.url === "/v1/quotes/accommodations") {
       const body = await readJSON(request);
-      sendJSON(response, 200, await searchAccommodationQuotes(body));
+      sendJSON(response, 200, await searchAccommodationQuotes(body, env));
       return;
     }
     if (request.method === "POST" && request.url === "/v1/accommodations/search") {
       const body = await readJSON(request);
-      sendJSON(response, 200, await searchAccommodationCatalog(body));
+      sendJSON(response, 200, await searchAccommodationCatalog(body, env));
+      return;
+    }
+    if (request.method === "POST" && request.url === "/v1/accommodations/detail") {
+      sendJSON(response, 200, await accommodationDetail(await readJSON(request), env));
       return;
     }
     if (request.method === "POST" && request.url === "/v1/quotes/transport") {

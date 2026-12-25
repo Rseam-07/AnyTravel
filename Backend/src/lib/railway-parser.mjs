@@ -14,13 +14,7 @@ export function parseStationNames(source) {
 
 export function findStation(records, query) {
   const normalized = normalizeStationTerm(query);
-  const exact = records.get(normalized);
-  if (exact) return exact;
-  return [...records.values()].find((record) => {
-    const name = normalizeStationTerm(record.name);
-    const city = normalizeStationTerm(record.city);
-    return name.includes(normalized) || normalized.includes(name) || city === normalized;
-  }) || null;
+  return normalized ? records.get(normalized) ?? null : null;
 }
 
 export function parseTrainRow(row, stationMap = {}) {
@@ -59,10 +53,10 @@ export function parseTicketPrice(payload) {
   const priorities = [
     ["O", "二等座"],
     ["M", "一等座"],
-    ["A3", "硬座"],
-    ["A4", "软座"],
-    ["A1", "硬卧"],
-    ["A2", "软卧"],
+    ["A1", "硬座"],
+    ["A2", "软座"],
+    ["A3", "硬卧"],
+    ["A4", "软卧"],
     ["9", "商务座"]
   ];
   for (const [key, fareName] of priorities) {

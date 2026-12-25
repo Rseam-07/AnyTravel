@@ -1,3 +1,5 @@
+import { QueryGate, QueryError, diagnostic } from "../lib/query-gate.mjs";
+import { railwayLink } from "../lib/deeplinks.mjs";
 import {
   availabilitySummary,
   findStation,
@@ -8,19 +10,15 @@ import {
 
 const stationURL = "https://kyfw.12306.cn/otn/resources/js/framework/station_name.js";
 const baseURL = "https://kyfw.12306.cn/otn";
-const browserHeaders = {
-  "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140 Safari/537.36",
-  "accept-language": "zh-CN,zh;q=0.9",
-  referer: `${baseURL}/leftTicket/init`
-};
-
-let stationCache;
+const publicHeaders = { "accept-language": "zh-CN", referer: `${baseURL}/leftTicket/init` };
+const stationGate = new QueryGate({ ttl: 86_400_000, limit: 5 });
+const journeysGate = new QueryGate({ ttl: 12 * 60_000, limit: 16, concurrency: 4 });
 
 export class Railway12306Adapter {
   async search(request) {
     if (!request.modes?.includes("train")) return { options: [], diagnostics: [] };
     try {
-      const stations = await loadStations();
+      const { value: stations } = await stationGate.run("stations", loadStations);
       const from = findStation(stations, request.origin);
       const to = findStation(stations, request.destination);
       if (!from || !to) {
@@ -31,7 +29,9 @@ export class Railway12306Adapter {
       }
 
       const journeys = buildJourneyQueries(request, from, to);
-      const settled = await Promise.allSettled(journeys.map(searchJourney));
+      const settled = await Promise.allSettled(journeys.map(journey =>
+        journeysGate.run([journey.from.code, journey.to.code, journey.date].join(":"),
+          () => searchJourney(journey))));
       const options = [];
       const diagnostics = [];
       for (let index = 0; index < settled.length; index += 1) {
@@ -39,21 +39,18 @@ export class Railway12306Adapter {
         const journey = journeys[index];
         const label = journey.direction === "return" ? "返程" : "去程";
         if (result.status === "fulfilled") {
-          options.push(...result.value);
-          diagnostics.push({ provider: "12306", status: "ok", detail: `${label} ${result.value.length} 列` });
+          options.push(...result.value.value.map(option => ({ ...option, direction: journey.direction })));
+          diagnostics.push({ provider: "12306", direction: journey.direction, status: "ok", cached: result.value.cached,
+            detail: label + " " + result.value.value.length + " 列" });
         } else {
-          diagnostics.push({
-            provider: "12306",
-            status: "failed",
-            detail: `${label}查询失败：${result.reason?.message || String(result.reason)}`
-          });
+          diagnostics.push({ ...diagnostic("12306", result.reason), direction: journey.direction });
         }
       }
-      return { options, diagnostics };
+      return { options, diagnostics, links: journeys.map(j => ({ ...railwayLink(j.from, j.to, j.date), direction: j.direction })) };
     } catch (error) {
       return {
         options: [],
-        diagnostics: [{ provider: "12306", status: "failed", detail: error.message }]
+        diagnostics: [diagnostic("12306", error)]
       };
     }
   }
@@ -85,12 +82,13 @@ async function searchJourney(journey) {
   query.searchParams.set("leftTicketDTO.to_station", journey.to.code);
   query.searchParams.set("purpose_codes", "ADULT");
   const payload = await fetchJSON(query, cookies);
+  if (!Array.isArray(payload?.data?.result)) throw new Error("missing_train_rows");
   const stationMap = payload?.data?.map || {};
   const trains = (payload?.data?.result || [])
     .map((row) => parseTrainRow(row, stationMap))
     .filter((train) => train?.canBuy)
     .sort((a, b) => compareTrains(a, b, journey.from, journey.to))
-    .slice(0, Math.min(Number(process.env.RAILWAY_RESULT_LIMIT || 8), 12));
+    .slice(0, Math.min(Number(process.env.RAILWAY_RESULT_LIMIT || 5), 12));
 
   return Promise.all(trains.map(async (train) => {
     const priceURL = new URL(`${baseURL}/leftTicket/queryTicketPrice`);
@@ -109,26 +107,22 @@ async function searchJourney(journey) {
 }
 
 async function loadStations() {
-  if (stationCache?.expiresAt > Date.now()) return stationCache.value;
-  const response = await fetch(stationURL, { headers: browserHeaders, signal: AbortSignal.timeout(12_000) });
+  const response = await fetch(stationURL, { headers: publicHeaders, signal: AbortSignal.timeout(2600) });
+  if (response.status === 429) throw new QueryError("rate_limited");
   if (!response.ok) throw new Error(`station_list_http_${response.status}`);
   const value = parseStationNames(await response.text());
-  stationCache = { value, expiresAt: Date.now() + 24 * 60 * 60 * 1000 };
+  if (!value.size) throw new Error("empty_station_list");
   return value;
 }
 
 async function createAnonymousSession(from, to, date) {
-  const initURL = new URL(`${baseURL}/leftTicket/init`);
-  initURL.searchParams.set("linktypeid", "dc");
-  initURL.searchParams.set("fs", `${from.name},${from.code}`);
-  initURL.searchParams.set("ts", `${to.name},${to.code}`);
-  initURL.searchParams.set("date", date);
-  initURL.searchParams.set("flag", "N,N,Y");
+  const initURL = railwayLink(from, to, date).url;
   const response = await fetch(initURL, {
-    headers: browserHeaders,
+    headers: publicHeaders,
     redirect: "follow",
-    signal: AbortSignal.timeout(12_000)
+    signal: AbortSignal.timeout(2600)
   });
+  if (response.status === 429) throw new QueryError("rate_limited");
   if (!response.ok) throw new Error(`session_http_${response.status}`);
   await response.arrayBuffer();
   const setCookies = response.headers.getSetCookie?.() || [response.headers.get("set-cookie")].filter(Boolean);
@@ -137,10 +131,11 @@ async function createAnonymousSession(from, to, date) {
 
 async function fetchJSON(url, cookies) {
   const response = await fetch(url, {
-    headers: { ...browserHeaders, cookie: cookies },
+    headers: { ...publicHeaders, cookie: cookies },
     redirect: "follow",
-    signal: AbortSignal.timeout(15_000)
+    signal: AbortSignal.timeout(2700)
   });
+  if (response.status === 429) throw new QueryError("rate_limited");
   if (!response.ok) throw new Error(`http_${response.status}`);
   const contentType = response.headers.get("content-type") || "";
   if (!contentType.includes("json")) throw new Error("unexpected_non_json_response");
@@ -162,12 +157,7 @@ function compareTrains(a, b, from, to) {
 
 function toOption(train, price, journey) {
   const capturedAt = new Date().toISOString();
-  const bookingURL = new URL(`${baseURL}/leftTicket/init`);
-  bookingURL.searchParams.set("linktypeid", "dc");
-  bookingURL.searchParams.set("fs", `${journey.from.name},${journey.from.code}`);
-  bookingURL.searchParams.set("ts", `${journey.to.name},${journey.to.code}`);
-  bookingURL.searchParams.set("date", journey.date);
-  bookingURL.searchParams.set("flag", "N,N,Y");
+  const bookingURL = railwayLink(journey.from, journey.to, journey.date).url;
   return {
     provider: "12306",
     mode: "train",
@@ -176,14 +166,16 @@ function toOption(train, price, journey) {
     originName: train.fromName,
     destinationName: train.toName,
     departureTime: dateTimeISO(journey.date, train.departureTime),
-    arrivalTime: arrivalDateTimeISO(journey.date, train.departureTime, train.arrivalTime),
+    arrivalTime: train.durationMinutes > 0
+      ? new Date(Date.parse(dateTimeISO(journey.date, train.departureTime)) + train.durationMinutes * 60_000).toISOString()
+      : arrivalDateTimeISO(journey.date, train.departureTime, train.arrivalTime),
     durationMinutes: train.durationMinutes,
     amountCNY: price?.amountCNY ?? null,
     fareName: price?.fareName ?? "票价待页面确认",
     availability: availabilitySummary(train.availability),
     bookingURL: bookingURL.toString(),
     capturedAt,
-    note: `${journey.direction === "return" ? "返程" : "去程"}余票和票价来自铁路12306公开查询页，提交订单前请再次确认`
+    note: "铁路 12306 公开查询，席别票价按单人计，余票和价格以购票时为准"
   };
 }
 

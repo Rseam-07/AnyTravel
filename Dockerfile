@@ -12,6 +12,7 @@ WORKDIR /app
 COPY Backend/package.json Backend/package-lock.json ./Backend/
 RUN cd Backend && npm ci --omit=dev && npm cache clean --force
 COPY Backend/src ./Backend/src
+COPY Web/src/knowledge/cities.json ./Web/src/knowledge/cities.json
 COPY --from=web-build /app/Web/dist ./Web/dist
 RUN mkdir -p /app/Backend/.data && chown -R node:node /app
 USER node

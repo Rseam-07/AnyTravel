@@ -1,9 +1,10 @@
-import { normalizeHotelName, parseCNY } from "./normalize.mjs";
+import { parseCNY } from "./normalize.mjs";
 
 export function parseMCPPayload(text) {
   const dataLines = text.split(/\r?\n/).filter((line) => line.startsWith("data:"));
   const raw = dataLines.length ? dataLines.at(-1).slice(5).trim() : text.trim();
   const outer = JSON.parse(raw);
+  if (outer?.error || outer?.result?.isError) throw new Error("mcp_rejected_request");
   const content = outer?.result?.content;
   if (!Array.isArray(content)) return outer;
   return content.map((item) => {
@@ -71,11 +72,13 @@ export function catalogHotelFromObject(hotel, stayNights, capturedAt) {
 
 export function extractPrice(hotel, stayNights) {
   const structured = hotel?.price;
+  const currency = structured?.currency || hotel?.currency;
+  if (currency && String(currency).toUpperCase() !== "CNY" || structured?.hasPrice === false) return null;
   if (structured && typeof structured === "object") {
     const amount = parseCNY(
-      firstValue(structured, ["lowestPrice", "totalPrice", "displayPrice", "minPrice", "price", "message"])
+      firstValue(structured, ["totalPrice", "lowestPrice", "displayPrice", "minPrice", "price"])
     );
-    if (!amount) return null;
+    if (!amount || amount <= 0) return null;
     const message = String(structured.message || "");
     // searchHotels defines lowestPrice/minPrice as the nightly floor. Only a
     // field or message explicitly labelled as total may be divided by nights.
@@ -87,16 +90,14 @@ export function extractPrice(hotel, stayNights) {
   }
 
   const amount = parseCNY(firstValue(hotel, ["displayPrice", "minPrice", "price", "lowestPrice", "totalPrice"]));
-  return amount ? { amountCNY: amount, wasStayTotal: false } : null;
+  if (!amount || amount <= 0) return null;
+  const wasStayTotal = hotel.totalPrice != null && [hotel.displayPrice, hotel.minPrice, hotel.price, hotel.lowestPrice].every(v => v == null);
+  return { amountCNY: wasStayTotal ? Math.round(amount / Math.max(stayNights, 1)) : amount, wasStayTotal };
 }
 
 function isStrongHotelMatch(candidateName, requestedName) {
-  const candidate = normalizeHotelName(candidateName);
-  const requested = normalizeHotelName(requestedName);
-  if (!candidate || !requested) return false;
-  if (candidate === requested) return true;
-  const shorterLength = Math.min(candidate.length, requested.length);
-  return shorterLength >= 4 && (candidate.includes(requested) || requested.includes(candidate));
+  const normalize = s => String(s || "").normalize("NFKC").toLowerCase().replace(/\s/g, "");
+  return !!candidateName && normalize(candidateName) === normalize(requestedName);
 }
 
 function firstValue(object, keys) {
