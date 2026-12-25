@@ -16,6 +16,10 @@ struct PlannerPanel: View {
     @AppStorage("AnyTravelExportIncludesExpenses") private var exportIncludesExpenses = true
     @State private var bookingNote = ""
     @State private var bookingAmount = ""
+    @State private var bookingChannel = ""
+    @State private var bookingDetail = ""
+    @State private var editingTickets = false
+    @State private var ticketAmount = ""
     @FocusState private var destinationFocused: Bool
     @FocusState private var adjustmentFocused: Bool
     @Namespace private var sectionMotion
@@ -53,6 +57,13 @@ struct PlannerPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .anyTravelGlassCard(cornerRadius: 31)
         .animation(AnyTravelMotion.settle(reduceMotion: reduceMotion), value: model.phase)
+        .alert("调整全员门票预算", isPresented: $editingTickets) {
+            TextField("人民币整元", text: $ticketAmount).keyboardType(.numberPad)
+            Button("保存") { model.draft.logistics.ticketBudgetCNY = Int(ticketAmount); model.persistPlanningDefaults() }
+                .disabled(!validAmount(ticketAmount))
+            Button("恢复参考价") { model.draft.logistics.ticketBudgetCNY = nil; model.persistPlanningDefaults() }
+            Button("取消", role: .cancel) {}
+        }
         .sheet(isPresented: $readinessPresented) {
             TripReadinessChecklistView(model: model)
         }
@@ -76,17 +87,34 @@ struct PlannerPanel: View {
         ) {
             TextField("实际支付总额（可留空）", text: $bookingAmount)
                 .keyboardType(.numberPad)
-            TextField("订单尾号、可取消至何时（可留空）", text: $bookingNote)
+            TextField("核价渠道", text: $bookingChannel)
+            TextField(bookingEditor?.kind == .accommodation ? "房型与早餐" : "航班号或车次", text: $bookingDetail)
+            TextField("退改提醒（可留空）", text: $bookingNote)
             Button("确认已预订") {
                 guard let editor = bookingEditor else { return }
-                let amount = Int(bookingAmount.filter(\.isNumber))
-                model.confirmBooking(kind: editor.kind, itemID: editor.itemID, note: bookingNote, actualAmountCNY: amount)
+                let amount = Int(bookingAmount)
+                model.confirmBooking(kind: editor.kind, itemID: editor.itemID, note: bookingNote, actualAmountCNY: amount,
+                    channel: bookingChannel.isEmpty ? nil : bookingChannel, roomOrFlight: bookingDetail.isEmpty ? nil : bookingDetail)
                 bookingEditor = nil
             }
+            .disabled(!bookingAmount.isEmpty && !validAmount(bookingAmount))
             Button("取消", role: .cancel) { bookingEditor = nil }
         } message: {
-            Text("金额请填写本次订单实际支付总额。请勿填写身份证号、银行卡或完整支付信息。")
+            Text("按人民币整元填写本次订单实付总额。请勿填写身份证号、银行卡或完整支付信息。")
         }
+    }
+
+    private func validAmount(_ text: String) -> Bool {
+        Int(text).map { (0...99_999_999).contains($0) } == true
+    }
+
+    private func beginBooking(_ kind: BookingItemKind, _ itemID: UUID, detail: String = "") {
+        let record = model.bookingConfirmation(kind: kind, itemID: itemID)
+        bookingAmount = record?.actualAmountCNY.map(String.init) ?? ""
+        bookingDetail = record?.roomOrFlight ?? detail
+        bookingChannel = record?.channel ?? ""
+        bookingNote = record?.note ?? ""
+        bookingEditor = BookingEditor(kind: kind, itemID: itemID)
     }
 
     private func autosaveResumeCard(_ trip: SavedTrip) -> some View {
@@ -847,7 +875,7 @@ struct PlannerPanel: View {
                 case .itinerary:
                     itineraryReadyContent
                 case .accommodation:
-                    accommodationReadyContent
+                    ScrollView { accommodationReadyContent }.scrollIndicators(.hidden)
                 case .transport:
                     transportReadyContent
                 case .budget:
@@ -1377,7 +1405,12 @@ struct PlannerPanel: View {
                 quoteRefreshBanner
 
                 if let selected = model.selectedAccommodation {
-                    quoteStrip(selected.quotes)
+                    PriceChecks(links: selected.links ?? [], query: model.draft.logistics.stayQuery(
+                        city: model.draft.destination, hotel: selected.name
+                    )) { beginBooking(.accommodation, selected.id) }
+                    if !selected.quotes.isEmpty { quoteStrip(selected.quotes) }
+                    Text("通勤按每日首末站及已定位枢纽估算，步行或公交计费。地图路线以导航为准。")
+                        .font(.caption2).foregroundStyle(.secondary)
                     if selected.providerHotelIDs?["rollinggo"] != nil {
                         hotelRoomCheckSection
                     }
@@ -1514,6 +1547,7 @@ struct PlannerPanel: View {
                             .accessibilityIdentifier("transport-direction-picker")
                         }
 
+                        DoorComparison(model: model, options: options)
                         if options.isEmpty {
                             let title = selectedTransportDirection == .returnTrip ? "返程班次暂未抵达" : "暂时没有交通结果"
                             let detail = selectedTransportDirection == .returnTrip
@@ -1545,7 +1579,11 @@ struct PlannerPanel: View {
                         localTransferSection
                         quoteRefreshBanner
                         if let selectedOption {
-                            quoteStrip(selectedOption.quotes)
+                            if let air = selectedOption.airReference {
+                                PriceChecks(links: air.links, query: "\(air.date) \(air.origin) \(air.from ?? "") → \(air.destination) \(air.to ?? "") · \(model.draft.logistics.partyText)") {
+                                    beginBooking(.transport, selectedOption.id)
+                                }
+                            } else if !selectedOption.quotes.isEmpty { quoteStrip(selectedOption.quotes) }
                             decisionLockButton(
                                 title: "固定这趟\(selectedOption.journeyDirection.title)",
                                 locked: model.isTransportLocked(selectedOption),
@@ -1642,6 +1680,12 @@ struct PlannerPanel: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(line.title).font(.subheadline.weight(.semibold))
+                        if line.id == "tickets" {
+                            Button("调整门票") {
+                                ticketAmount = String(line.amountCNY)
+                                editingTickets = true
+                            }.font(.caption.weight(.medium))
+                        }
                             Text(
                                 "\(line.detail) · \(line.source.title)"
                                     + (line.unpricedComponents.isEmpty ? "" : " · 另待确认：\(line.unpricedComponents.joined(separator: "、"))")
@@ -1891,7 +1935,7 @@ struct PlannerPanel: View {
                         .frame(width: 30, height: 30)
                         .background(AnyTravelPalette.warm.opacity(0.12), in: Circle())
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(quote.provider.title) · \(quote.priceText)")
+                        Text("参考门票价 · \(quote.priceText)")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.primary)
                         Text([quote.kind.title, quote.freshnessText].compactMap { $0 }.joined(separator: " · "))
@@ -1953,13 +1997,20 @@ struct PlannerPanel: View {
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(AnyTravelPalette.warm)
                             }
-                            let notes = [plan.ratePlanName, plan.bedType, plan.cancellationPolicy]
+                            let meal = plan.breakfastIncluded.map { $0 ? "含早" : "无早" }
+                            let cancel = plan.freeCancellation.map { $0 ? "可免费取消 · 注意截止时间" : "有退改限制" }
+                            let notes = [meal, cancel, plan.ratePlanName, plan.bedType, plan.cancellationPolicy]
                                 .compactMap { $0 }
                             if !notes.isEmpty {
                                 Text(notes.joined(separator: " · "))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(3)
+                            }
+                            if let id = model.selectedAccommodationID {
+                                Button("填回此房型实付") {
+                                    beginBooking(.accommodation, id, detail: [plan.roomName, meal].compactMap { $0 }.joined(separator: " · "))
+                                }.font(.caption.bold()).frame(minHeight: 36)
                             }
                         }
                         .padding(8)
@@ -1984,7 +2035,7 @@ struct PlannerPanel: View {
         let selected = model.selectedAccommodationID == option.id
         let confirmation = model.bookingConfirmation(kind: .accommodation, itemID: option.id)
         let pricedQuote = option.bestPricedQuote
-        let channelCount = Set(option.quotes.filter { $0.amountCNY != nil }.map(\.provider)).count
+        let comparison = model.stayComparison(option)
         return Button {
             model.selectAccommodation(option)
         } label: {
@@ -2033,8 +2084,13 @@ struct PlannerPanel: View {
                     .foregroundStyle(AnyTravelPalette.secondaryInk)
                     .lineLimit(2)
 
+                Text(comparison.summary)
+                    .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                if let sum = comparison.totalCostScore {
+                    Text("房费与通勤约 ¥\(sum)").font(.caption.bold()).foregroundStyle(AnyTravelPalette.routeDark)
+                }
                 HStack {
-                    Text(pricedQuote?.priceText ?? "多渠道正在核价")
+                    Text(pricedQuote?.priceText ?? "到平台核价")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(pricedQuote == nil ? AnyTravelPalette.routeDark : AnyTravelPalette.warm)
                     Spacer()
@@ -2043,11 +2099,6 @@ struct PlannerPanel: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                    }
-                    if channelCount > 1 {
-                        Text("\(channelCount)家比价")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(AnyTravelPalette.routeDark)
                     }
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(selected ? AnyTravelPalette.route : .secondary)
@@ -2132,7 +2183,7 @@ struct PlannerPanel: View {
                             .foregroundStyle(pricedQuote.isStale ? AnyTravelPalette.warm : .secondary)
                         }
                     } else {
-                        Text("班次与价格待核")
+                        Text(option.airReference?.range ?? "班次与价格待核")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AnyTravelPalette.routeDark)
                     }
@@ -2207,7 +2258,7 @@ struct PlannerPanel: View {
                 Text(
                     confirmation.map { record in
                         [
-                            record.dateSummary,
+                            record.dateSummary, record.channel, record.roomOrFlight,
                             record.actualAmountCNY.map { "实际支出 ¥\($0.formatted(.number.grouping(.automatic)))" } ?? "实际支出未记录",
                             record.note
                         ]
@@ -2225,9 +2276,7 @@ struct PlannerPanel: View {
             Spacer(minLength: 4)
             if confirmation == nil {
                 Button("我已订好") {
-                    bookingNote = ""
-                    bookingAmount = ""
-                    bookingEditor = BookingEditor(kind: kind, itemID: itemID)
+                    beginBooking(kind, itemID)
                 }
                 .font(.caption.weight(.bold))
                 .frame(minHeight: 44)

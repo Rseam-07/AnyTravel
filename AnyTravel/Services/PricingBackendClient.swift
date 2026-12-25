@@ -193,7 +193,7 @@ struct PricingBackendClient {
                     imageURL: hotel.imageURL,
                     amenities: hotel.amenities,
                     tags: hotel.tags,
-                    quotes: quotes
+                    quotes: quotes, links: hotel.links
                 )
             }
             return PricingEnrichmentResult(
@@ -266,7 +266,11 @@ struct PricingBackendClient {
                 TravelProvider(backendName: $0.provider) != nil && $0.amountCNY > 0
             }.count
             return PricingEnrichmentResult(
-                value: merge(payload.quotes, into: accommodations),
+                value: merge(payload.quotes, into: accommodations).map { option in
+                    var option = option
+                    option.links = payload.checks?.first { $0.hotelID == option.id }?.links ?? option.links
+                    return option
+                },
                 receivedCount: recognizedCount,
                 capturedAt: payload.capturedAt,
                 isCached: payload.cached,
@@ -287,7 +291,9 @@ struct PricingBackendClient {
         destination: String,
         logistics: TripLogistics,
         accessPoints: [AccessPoint],
-        accommodation: AccommodationOption?
+        accommodation: AccommodationOption?,
+        originCoordinate: Coordinate? = nil, destinationCoordinate: Coordinate? = nil,
+        modes: [String] = ["train", "flight"]
     ) async throws -> PricingEnrichmentResult<[TransportOption]> {
         guard let baseURL = configuredBaseURL() else { throw PricingBackendError.serviceNotConfigured }
         guard let departureDate = logistics.startDate else { throw PricingBackendError.missingDates }
@@ -309,7 +315,7 @@ struct PricingBackendClient {
             returnDate: logistics.endDate.map { Self.dayFormatter.string(from: $0) },
             adults: logistics.effectiveAdults,
             childrenAges: logistics.effectiveChildrenAges,
-            modes: ["train", "flight"]
+            modes: modes, originCoordinate: originCoordinate, destinationCoordinate: destinationCoordinate
         )
 
         do {
@@ -335,6 +341,16 @@ struct PricingBackendClient {
                     accommodation: accommodation,
                     fallbackAccessPoint: fallbackAccessPoint
                 )
+            }
+            for ref in payload.flightReferences ?? [] {
+                guard ref.date == (ref.direction == .outbound ? requestBody.departureDate : requestBody.returnDate) else { continue }
+                let airport = currentOptions.first(where: { $0.mode == .flight })?.arrivalAccessPoint
+                var option = TransportOption(mode: .flight, title: "机票 · \(ref.from ?? ref.origin) → \(ref.to ?? ref.destination)",
+                    originName: ref.origin, destinationName: ref.destination, direction: ref.direction,
+                    durationMinutes: ref.durationMinutes, arrivalAccessPoint: airport,
+                    recommendationReasons: ["\(ref.date) · 距离估算，需核实直飞与机场"])
+                option.airReference = ref
+                liveOptions.append(option)
             }
             guard !liveOptions.isEmpty else {
                 return PricingEnrichmentResult(
@@ -421,7 +437,7 @@ struct PricingBackendClient {
                     guard let date = Calendar.current.date(byAdding: .day, value: day.index, to: start) else {
                         throw PricingBackendError.missingDates
                     }
-                    return try await self.fetchDayTickets(day, destination: destination, visitDate: date, baseURL: baseURL)
+                    return try await self.fetchDayTickets(day, destination: day.city ?? destination, visitDate: date, baseURL: baseURL)
                 }
             }
             for (index, task) in zip(indices, tasks) {
@@ -834,6 +850,8 @@ private struct AccommodationCatalogResponse: Codable {
 }
 
 private struct AccommodationQuoteResponse: Codable {
+    struct HotelCheck: Codable { let hotelID: UUID; let links: [CheckLink] }
+    var checks: [HotelCheck]?
     var quotes: [BackendAccommodationQuote]
     var diagnostics: [BackendDiagnostic]
     var capturedAt: Date
@@ -848,9 +866,12 @@ private struct TransportQuoteRequest: Codable {
     var adults: Int
     var childrenAges: [Int]
     var modes: [String]
+    var originCoordinate: Coordinate?
+    var destinationCoordinate: Coordinate?
 }
 
 private struct TransportQuoteResponse: Codable {
+    var flightReferences: [AirReference]?
     var options: [BackendTransportOption]
     var diagnostics: [BackendDiagnostic]
     var capturedAt: Date
@@ -934,6 +955,7 @@ private struct BackendAccommodationQuote: Codable {
 }
 
 private struct BackendAccommodationCatalogHotel: Codable {
+    var links: [CheckLink]?
     var providerHotelID: String
     var providerHotelIDs: [String: String]?
     var provider: String?
@@ -1001,6 +1023,7 @@ private struct BackendTicketQuote: Codable {
     var admissionAmount: Int? { amountCNY.flatMap { Int(exactly: $0) } }
 
     var isAdmission: Bool {
+        if provider == "reference", priceType == "admission", amountCNY == nil { return true }
         guard let amount = admissionAmount, amount >= 0, TravelProvider(backendName: provider) != nil else { return false }
         // Legacy free admission responses predate priceType. Older paid floor prices are ambiguous.
         return priceType == "admission" || (priceType == nil && amount == 0)
@@ -1041,6 +1064,7 @@ private extension TravelProvider {
         case "rollinggo", "dida": self = .rollingGo
         case "12306", "railway12306": self = .railway12306
         case "official-policy": self = .attractionOfficial
+        case "reference": self = .anyTravelEstimate
         case "official", "propertyofficial", "hilton-official", "accor-official": self = .propertyOfficial
         default: return nil
         }

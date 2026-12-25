@@ -178,6 +178,7 @@ struct LogisticsSearchService {
                     }
                 }
                 options[index].quotes = Self.mergingQuotes(options[index].quotes, with: entry.quotes)
+                options[index].links = entry.links
                 var mergedIDs = options[index].providerHotelIDs ?? [:]
                 for (provider, id) in entry.providerHotelIDs { mergedIDs[provider] = id }
                 options[index].providerHotelIDs = mergedIDs.isEmpty ? options[index].providerHotelIDs : mergedIDs
@@ -223,6 +224,7 @@ struct LogisticsSearchService {
                     nearestAccessPoints: nearest,
                     quotes: quotes,
                     recommendationReasons: reasons,
+                    links: entry.links,
                     providerHotelIDs: entry.providerHotelIDs
                 )
             )
@@ -418,55 +420,9 @@ struct LogisticsSearchService {
     }
 
     private static func channelPlaceholders(officialURL: URL?, hasDates: Bool) -> [ProviderQuote] {
-        let note = hasDates ? "按入住日期到渠道核价" : "补充入住日期后核价"
-        var quotes = [
-            ProviderQuote(
-                provider: .ctrip,
-                unit: .perNight,
-                kind: .checkOnProvider,
-                bookingURL: URL(string: "https://hotels.ctrip.com/"),
-                note: note
-            ),
-            ProviderQuote(
-                provider: .qunar,
-                unit: .perNight,
-                kind: .checkOnProvider,
-                bookingURL: URL(string: "https://hotel.qunar.com/"),
-                note: note
-            ),
-            ProviderQuote(
-                provider: .tongcheng,
-                unit: .perNight,
-                kind: .checkOnProvider,
-                bookingURL: URL(string: "https://m.ly.com/hotel/"),
-                note: note
-            ),
-            ProviderQuote(
-                provider: .tripCom,
-                unit: .perNight,
-                kind: .checkOnProvider,
-                bookingURL: URL(string: "https://www.trip.com/hotels/"),
-                note: note
-            ),
-            ProviderQuote(
-                provider: .rollingGo,
-                unit: .perNight,
-                kind: .requiresPartnerAccess,
-                note: "免费实时库存适配器已预留"
-            )
-        ]
-        if let officialURL {
-            quotes.append(
-                ProviderQuote(
-                    provider: .propertyOfficial,
-                    unit: .perNight,
-                    kind: .checkOnProvider,
-                    bookingURL: officialURL,
-                    note: "官网直订价需在页面确认"
-                )
-            )
-        }
-        return quotes
+        guard let officialURL, officialURL.scheme == "https" else { return [] }
+        return [ProviderQuote(provider: .propertyOfficial, unit: .perNight, kind: .checkOnProvider,
+                              bookingURL: officialURL, note: "请在酒店官网确认日期和含税总价")]
     }
 
     private static func nearestDistance(

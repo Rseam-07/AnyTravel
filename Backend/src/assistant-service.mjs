@@ -1,7 +1,7 @@
 const allowedPaces = new Set(["relaxed", "balanced", "full"]);
 const allowedTravelModes = new Set(["walking", "transit", "driving"]);
 const allowedLongDistanceModes = new Set(["auto", "train", "flight", "driving", "coach"]);
-const allowedAccommodationSorts = new Set(["recommended", "lowestPrice", "closestToAttractions", "closestToTransit"]);
+const allowedAccommodationSorts = new Set(["recommended", "totalCost", "lowestPrice", "closestToAttractions", "closestToTransit"]);
 const allowedInterests = new Set(["gardens", "culture", "food", "nature", "family", "night"]);
 const allowedActionTypes = new Set([
   "set_destination",

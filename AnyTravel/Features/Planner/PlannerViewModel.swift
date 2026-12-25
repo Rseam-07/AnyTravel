@@ -457,6 +457,10 @@ final class PlannerViewModel {
             let rhsTransit = rhs.accessDistances[.metro] ?? rhs.accessDistances[.rail] ?? 8_000
             return lhs.attractionDistanceMeters + lhsTransit * 0.22 + lhsPrice * 0.55
                 < rhs.attractionDistanceMeters + rhsTransit * 0.22 + rhsPrice * 0.55
+        case .totalCost:
+            let l = stayComparison(lhs).totalCostScore ?? .max
+            let r = stayComparison(rhs).totalCostScore ?? .max
+            return l == r ? lhs.attractionDistanceMeters < rhs.attractionDistanceMeters : l < r
         case .lowestPrice:
             return (lhs.bestPricedQuote?.amountCNY ?? .max) < (rhs.bestPricedQuote?.amountCNY ?? .max)
         case .closestToAttractions:
@@ -3660,18 +3664,24 @@ final class PlannerViewModel {
         }
         let transfersExistingLock = planLocks.accommodationID != nil
         if selectedAccommodationID != option.id { clearHotelDetail() }
+        if option.links == nil, draft.logistics.hasDates {
+            let query = draft
+            Task { [weak self] in
+                guard let self, let match = try? await self.pricingBackendClient.enrichAccommodationQuotes(
+                    [option], destination: query.destination, logistics: query.logistics
+                ).value.first, self.draft == query, let idx = self.accommodations.firstIndex(where: { $0.id == option.id }) else { return }
+                self.accommodations[idx].links = match.links
+            }
+        }
         selectedAccommodationID = option.id
         manuallySelectedAccommodationID = option.id
         scheduleAutosave()
         if transfersExistingLock { planLocks.accommodationID = option.id }
         selectedPlaceID = nil
-        if fixedTransportID(for: .returnTrip) == nil {
-            returnTransportOptions = []
-            selectedReturnTransportID = nil
-        }
         clearLocalTransfers()
-        rebuildTransportOptions()
-        if draft.logistics.hasDates,
+        if transportOptions.contains(where: { $0.departureTime != nil || $0.airReference != nil }) {
+            refreshLocalTransfersInBackground()
+        } else if draft.logistics.hasDates,
            !draft.logistics.origin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            !draft.logistics.skipTransport {
             logisticsTask?.cancel()
@@ -3771,7 +3781,8 @@ final class PlannerViewModel {
         }
     }
 
-    func confirmBooking(kind: BookingItemKind, itemID: UUID, note: String, actualAmountCNY: Int? = nil) {
+    func confirmBooking(kind: BookingItemKind, itemID: UUID, note: String, actualAmountCNY: Int? = nil,
+                        channel: String? = nil, roomOrFlight: String? = nil) {
         let accommodation = kind == .accommodation ? accommodations.first { $0.id == itemID } : nil
         let transport = kind == .transport
             ? (transportOptions + returnTransportOptions).first { $0.id == itemID }
@@ -3789,10 +3800,12 @@ final class PlannerViewModel {
             startDate: direction == .returnTrip ? draft.logistics.endDate : draft.logistics.startDate,
             endDate: kind == .accommodation ? draft.logistics.endDate : nil,
             direction: direction,
-            actualAmountCNY: actualAmountCNY.flatMap { $0 > 0 ? $0 : nil },
+            channel: channel, roomOrFlight: roomOrFlight,
+            actualAmountCNY: actualAmountCNY.flatMap { (0...99_999_999).contains($0) ? $0 : nil },
             note: trimmedNote.isEmpty ? nil : trimmedNote
         )
         bookingConfirmations.removeAll { $0.kind == kind && $0.itemID == itemID }
+        bookingConfirmations.removeAll { $0.kind == kind && $0.direction == direction }
         bookingConfirmations.append(confirmation)
         if kind == .accommodation {
             selectedAccommodationID = itemID
@@ -4011,13 +4024,29 @@ final class PlannerViewModel {
         let logistics = draft.logistics
         let currentAccessPoints = accessPoints
         let accommodation = selectedAccommodation
-        let result = try await pricingBackendClient.enrichTransportOptions(
-            currentOptions, origin: origin, destination: destinationName, logistics: logistics,
-            accessPoints: currentAccessPoints, accommodation: accommodation
-        )
+        func load(_ mode: String) async throws -> PricingEnrichmentResult<[TransportOption]> {
+            try await pricingBackendClient.enrichTransportOptions(
+                currentOptions, origin: origin, destination: destinationName, logistics: logistics,
+                accessPoints: currentAccessPoints, accommodation: accommodation,
+                originCoordinate: originResolution?.coordinate, destinationCoordinate: destination?.coordinate,
+                modes: [mode]
+            )
+        }
+        let rail = Task { try await load("train") }
+        defer { rail.cancel() }
+        let preferred = logistics.preferredLongDistanceMode ?? selectedTransport?.mode
+        let air = try? await load("flight")
         try Task.checkCancellation()
         guard draft.destination == destinationName, draft.logistics == logistics else { throw CancellationError() }
-        publishTransportQuotes(result.value, preferred: logistics.preferredLongDistanceMode ?? selectedTransport?.mode)
+        let flights = air?.value.filter { $0.airReference != nil } ?? []
+        if !flights.isEmpty {
+            publishTransportQuotes(flights + currentOptions.filter { $0.mode != .flight }, preferred: preferred)
+        }
+        var result = try await rail.value
+        try Task.checkCancellation()
+        guard draft.destination == destinationName, draft.logistics == logistics else { throw CancellationError() }
+        if !flights.isEmpty { result.value = flights + result.value.filter { $0.mode != .flight } }
+        publishTransportQuotes(result.value, preferred: preferred)
         return result
     }
 
@@ -4035,6 +4064,9 @@ final class PlannerViewModel {
                     }) {
                         var retained = prior
                         retained.quotes = candidates[index].quotes
+                        retained.airReference = candidates[index].airReference
+                        retained.arrivalAccessPoint = candidates[index].arrivalAccessPoint
+                        retained.hotelTransferMeters = candidates[index].hotelTransferMeters
                         candidates[index] = retained
                     } else {
                         candidates.append(prior)

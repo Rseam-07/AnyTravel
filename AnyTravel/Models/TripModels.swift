@@ -245,6 +245,7 @@ enum AttractionPlanningPriority: String, Codable, Hashable, Sendable {
 struct ItineraryDay: Codable, Hashable, Identifiable, Sendable {
     let index: Int
     var stops: [TravelPlace]
+    var city: String? = nil
 
     var id: Int { index }
     var title: String { "第 \(index + 1) 天" }

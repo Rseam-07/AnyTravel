@@ -109,12 +109,7 @@ struct TransportRecommendationEngine {
                 )
             ]
         case .flight:
-            return [
-                ProviderQuote(provider: .ctrip, unit: .perPerson, kind: .checkOnProvider, bookingURL: URL(string: "https://flights.ctrip.com/"), note: note),
-                ProviderQuote(provider: .qunar, unit: .perPerson, kind: .checkOnProvider, bookingURL: URL(string: "https://flight.qunar.com/"), note: note),
-                ProviderQuote(provider: .tongcheng, unit: .perPerson, kind: .checkOnProvider, bookingURL: URL(string: "https://m.ly.com/flight/"), note: note),
-                ProviderQuote(provider: .skyscanner, unit: .perPerson, kind: .requiresPartnerAccess, bookingURL: URL(string: "https://www.skyscanner.com/flights"), note: "实时航班适配器已预留")
-            ]
+            return []
         case .driving:
             return [
                 ProviderQuote(provider: .anyTravelEstimate, unit: .total, kind: .budgetEstimate, note: "路线确定后按实际里程补充油费与高速费")
@@ -156,8 +151,12 @@ struct ExpensePlanner {
         let quotedOutboundAmount = totalAmount(for: transportQuote, travelers: totalTravelers)
         let quotedReturnAmount = totalAmount(for: returnTransportQuote, travelers: totalTravelers)
         let roundTripEnvelope = Int(Double(totalBudget) * 0.24)
-        let outboundAmount = outboundConfirmation?.actualAmountCNY ?? quotedOutboundAmount ?? roundTripEnvelope / 2
-        let returnAmount = returnConfirmation?.actualAmountCNY ?? quotedReturnAmount ?? quotedOutboundAmount ?? (roundTripEnvelope - outboundAmount)
+        func airBudget(_ route: TransportOption?) -> Int? {
+            guard let low = route?.airReference?.lowCNY, let high = route?.airReference?.highCNY else { return nil }
+            return (low + high) * totalTravelers / 2
+        }
+        let outboundAmount = outboundConfirmation?.actualAmountCNY ?? quotedOutboundAmount ?? airBudget(transport) ?? roundTripEnvelope / 2
+        let returnAmount = returnConfirmation?.actualAmountCNY ?? quotedReturnAmount ?? airBudget(returnTransport) ?? quotedOutboundAmount ?? roundTripEnvelope / 2
 
         let hotelQuote = accommodation?.quotes.bestUsableQuote
         let hotelConfirmation = accommodation.flatMap { option in
@@ -193,10 +192,10 @@ struct ExpensePlanner {
                     detail: outboundConfirmation?.actualAmountCNY != nil
                         ? "\(outboundConfirmation?.title ?? transport?.title ?? "当前去程") · 用户记录的订单总额"
                         : transportQuote.map { "\($0.provider.title) · \($0.kind.title) · 当前去程\(outboundConfirmation == nil ? "" : " · 已确认购票，实付未记录")" }
-                        ?? "先留出往返交通预算的一半",
+                        ?? (airBudget(transport) != nil ? "机票参考区间中值 × 人数" : "先留出往返交通预算的一半"),
                     amountCNY: outboundAmount,
-                    source: outboundConfirmation?.actualAmountCNY != nil ? .confirmed : expenseSource(for: transportQuote),
-                    unpricedComponents: transportQuote == nil ? ["去程票价"] : []
+                    source: outboundConfirmation?.actualAmountCNY != nil ? .confirmed : airBudget(transport) != nil ? .reference : expenseSource(for: transportQuote),
+                    unpricedComponents: transportQuote == nil && outboundConfirmation?.actualAmountCNY == nil ? ["去程票价"] : []
                 ),
                 ExpenseLine(
                     id: "return-transport",
@@ -204,12 +203,12 @@ struct ExpensePlanner {
                     detail: returnConfirmation?.actualAmountCNY != nil
                         ? "\(returnConfirmation?.title ?? returnTransport?.title ?? "当前返程") · 用户记录的订单总额"
                         : returnTransportQuote.map { "\($0.provider.title) · \($0.kind.title) · 当前返程\(returnConfirmation == nil ? "" : " · 已确认购票，实付未记录")" }
-                        ?? (quotedOutboundAmount == nil
+                        ?? (airBudget(returnTransport) != nil ? "机票参考区间中值 × 人数" : quotedOutboundAmount == nil
                             ? "先留出往返交通预算的一半"
                             : "按当前去程价格预留 · 尚非返程实时报价"),
                     amountCNY: returnAmount,
-                    source: returnConfirmation?.actualAmountCNY != nil ? .confirmed : expenseSource(for: returnTransportQuote),
-                    unpricedComponents: returnTransportQuote == nil ? ["返程票价"] : []
+                    source: returnConfirmation?.actualAmountCNY != nil ? .confirmed : airBudget(returnTransport) != nil ? .reference : expenseSource(for: returnTransportQuote),
+                    unpricedComponents: returnTransportQuote == nil && returnConfirmation?.actualAmountCNY == nil ? ["返程票价"] : []
                 )
             ]
         }
@@ -232,7 +231,9 @@ struct ExpensePlanner {
         let transferTotal = transferLines.reduce(0) { $0 + $1.amountCNY }
         let localTransportEnvelope = Int(Double(totalBudget) * 0.07)
         let remainingLocalTransport = max(localTransportEnvelope - transferTotal, 0)
-        let ticketLine = ticketExpenseLine(
+        let ticketLine = draft.logistics.ticketBudgetCNY.map {
+            ExpenseLine(id: "tickets", title: "景点与预约", detail: "全员门票 · 手动调整", amountCNY: $0, source: .estimate)
+        } ?? ticketExpenseLine(
             for: itineraryDays,
             totalBudget: totalBudget,
             travelers: totalTravelers
@@ -345,11 +346,13 @@ struct ExpensePlanner {
         let amount: Int
         let source: ExpenseSource
         if unknownCount == 0 {
-            detail = "\(quoted.count)处采用渠道当前展示价 · 日期、票种与优惠仍需复核"
+            detail = quoted.allSatisfy { $0.kind == .live }
+                ? "\(quoted.count)处采用渠道当前展示价 · 旧行程票价请复核"
+                : "\(quoted.count)处采用参考票价 · 日期、票种与优惠仍需复核"
             amount = quotedTotal
             source = quoted.allSatisfy { $0.kind == .live } ? .live : .reference
         } else {
-            detail = "\(quoted.count)处采用当前展示价，另\(unknownCount)处按预算预留"
+            detail = "\(quoted.count)处采用参考票价，另\(unknownCount)处按预算预留"
             amount = quotedTotal + max(envelope - quotedTotal, 0)
             source = .estimate
         }

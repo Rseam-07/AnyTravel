@@ -16,6 +16,7 @@ struct TripLogistics: Codable, Equatable, Hashable, Sendable {
     var skipTransport = false
     /// Checklist entries the user marked as not needed for this trip.
     var checklistSkips: Set<String>? = nil
+    var ticketBudgetCNY: Int? = nil
 
     /// A date picker represents a calendar day in the device zone, not an instant
     /// at the destination. Preserve its year/month/day before adding local hours.
@@ -268,7 +269,8 @@ struct ProviderQuote: Codable, Hashable, Identifiable, Sendable {
 
     var isStale: Bool {
         guard let capturedAt else { return false }
-        return Date.now.timeIntervalSince(capturedAt) >= 30 * 60
+        let limit: TimeInterval = provider == .rollingGo ? 180 : provider == .railway12306 ? 720 : 1800
+        return Date.now.timeIntervalSince(capturedAt) >= limit
     }
 
     /// A dated provider result that can be presented as the current price.
@@ -317,6 +319,7 @@ struct AccessPoint: Codable, Hashable, Identifiable, Sendable {
 
 enum AccommodationSort: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
     case recommended
+    case totalCost
     case lowestPrice
     case closestToAttractions
     case closestToTransit
@@ -326,6 +329,7 @@ enum AccommodationSort: String, CaseIterable, Codable, Hashable, Identifiable, S
     var title: String {
         switch self {
         case .recommended: "综合推荐"
+        case .totalCost: "房费与通勤合计最低"
         case .lowestPrice: "价格从低到高"
         case .closestToAttractions: "离行程景点最近"
         case .closestToTransit: "离地铁车站最近"
@@ -335,6 +339,7 @@ enum AccommodationSort: String, CaseIterable, Codable, Hashable, Identifiable, S
     var shortTitle: String {
         switch self {
         case .recommended: "推荐"
+        case .totalCost: "综合成本"
         case .lowestPrice: "低价"
         case .closestToAttractions: "近景点"
         case .closestToTransit: "近交通"
@@ -361,6 +366,7 @@ struct AccommodationOption: Codable, Hashable, Identifiable, Sendable {
     var recommendationReasons: [String]
     /// Provider-native identifiers survive merging so a selected hotel can be
     /// re-checked for room-level totals. Optional to keep old saved trips readable.
+    var links: [CheckLink]? = nil
     var providerHotelIDs: [String: String]? = nil
 
     init(
@@ -380,6 +386,7 @@ struct AccommodationOption: Codable, Hashable, Identifiable, Sendable {
         nearestAccessPoints: [AccessPointKind: AccessPoint] = [:],
         quotes: [ProviderQuote] = [],
         recommendationReasons: [String] = [],
+        links: [CheckLink]? = nil,
         providerHotelIDs: [String: String]? = nil
     ) {
         self.id = id
@@ -398,6 +405,7 @@ struct AccommodationOption: Codable, Hashable, Identifiable, Sendable {
         self.nearestAccessPoints = nearestAccessPoints
         self.quotes = quotes
         self.recommendationReasons = recommendationReasons
+        self.links = links
         self.providerHotelIDs = providerHotelIDs
     }
 
@@ -425,6 +433,8 @@ struct AccommodationCatalogEntry: Hashable, Sendable {
     var tags: [String]
     var quotes: [ProviderQuote]
 
+    var links: [CheckLink]? = nil
+
     var bestQuote: ProviderQuote? {
         quotes
             .filter { $0.amountCNY != nil }
@@ -450,6 +460,7 @@ struct TransportOption: Codable, Hashable, Identifiable, Sendable {
     var departureTime: Date?
     var arrivalTime: Date?
     var arrivalAccessPoint: AccessPoint?
+    var airReference: AirReference? = nil
     var hotelTransferMeters: Double?
     var quotes: [ProviderQuote]
     var recommendationReasons: [String]
@@ -552,6 +563,8 @@ struct BookingConfirmation: Codable, Hashable, Identifiable, Sendable {
     var startDate: Date?
     var endDate: Date?
     var direction: TransportDirection?
+    var channel: String?
+    var roomOrFlight: String?
     var actualAmountCNY: Int?
     var note: String?
 
@@ -564,6 +577,7 @@ struct BookingConfirmation: Codable, Hashable, Identifiable, Sendable {
         startDate: Date? = nil,
         endDate: Date? = nil,
         direction: TransportDirection? = nil,
+        channel: String? = nil, roomOrFlight: String? = nil,
         actualAmountCNY: Int? = nil,
         note: String? = nil
     ) {
@@ -575,6 +589,8 @@ struct BookingConfirmation: Codable, Hashable, Identifiable, Sendable {
         self.startDate = startDate
         self.endDate = endDate
         self.direction = direction
+        self.channel = channel
+        self.roomOrFlight = roomOrFlight
         self.actualAmountCNY = actualAmountCNY
         self.note = note
     }

@@ -126,7 +126,10 @@ final class AnyTravelUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["旅途偏好与价格渠道"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["旅途里的智能向导"].exists)
 
-        XCTAssertTrue(app.buttons["assistant-connection-test"].exists)
+        let check = app.buttons["assistant-connection-test"]
+        if !check.isHittable { app.navigationBars["旅途偏好与价格渠道"].swipeUp() }
+        if !check.exists { app.swipeUp() }
+        XCTAssertTrue(check.waitForExistence(timeout: 3))
         XCTAssertFalse(app.secureTextFields["assistant-custom-api-key"].exists)
         XCTAssertFalse(app.buttons["登录"].exists)
         XCTAssertFalse(app.textFields["assistant-custom-base-url"].exists)

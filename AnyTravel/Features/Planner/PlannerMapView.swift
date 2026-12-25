@@ -52,7 +52,7 @@ struct PlannerMapView: View {
             ForEach(model.visibleAccommodations) { option in
                 Annotation(coordinate: option.coordinate.clLocationCoordinate, anchor: .center) {
                     AccommodationMarker(
-                        option: option,
+                        option: option, comparison: model.stayComparison(option),
                         isSelected: model.selectedAccommodationID == option.id
                     ) {
                         model.selectAccommodation(option)
@@ -83,6 +83,7 @@ struct PlannerMapView: View {
 
 private struct AccommodationMarker: View {
     let option: AccommodationOption
+    let comparison: HotelComparisonItem
     let isSelected: Bool
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -99,8 +100,14 @@ private struct AccommodationMarker: View {
                         .background(isSelected ? AnyTravelPalette.warm : AnyTravelPalette.route, in: Circle())
                         .contentTransition(.symbolEffect(.replace))
                 }
-                if isSelected {
-                    Text(option.name)
+                if isSelected || comparison.totalCostScore != nil {
+                    VStack(alignment: .leading, spacing: 1) {
+                        if isSelected { Text(option.name).lineLimit(1) }
+                        if let sum = comparison.totalCostScore {
+                            Text("住行约 ¥\(sum)").monospacedDigit()
+                            if isSelected { Text(comparison.summary).font(.system(size: 9)) }
+                        }
+                    }
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AnyTravelPalette.ink)
                         .lineLimit(1)
@@ -115,7 +122,7 @@ private struct AccommodationMarker: View {
             .shadow(color: .black.opacity(0.16), radius: 7, y: 3)
         }
         .buttonStyle(AnyTravelPressStyle())
-        .accessibilityLabel("住宿，\(option.name)")
+        .accessibilityLabel("住宿，\(option.name)，\(comparison.summary)")
         .animation(AnyTravelMotion.snappy(reduceMotion: reduceMotion), value: isSelected)
     }
 }
